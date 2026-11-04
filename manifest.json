@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "mcp-fairrent",
   "display_name": "HUD Fair Market Rents and Income Limits",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "HUD housing data: Fair Market Rents, Section 8 income limits, LIHTC/MTSP bands, computed affordability verdicts, and the USPS ZIP crosswalk both ways.",
   "long_description": "Answers \"is this rent affordable here, and who qualifies for help?\" from HUD's published tables rather than from recall. Fair Market Rents by bedroom count for an area or a whole state, the 30/50/80% AMI income limits by household size, the LIHTC/MTSP bands tax-credit buildings use, and the USPS crosswalk that turns a ZIP into the right HUD area and back. affordability_check does the arithmetic server-side and returns the underlying numbers and table year, so an answer can be cited.\n\nNeeds a free HUD USER API token: one-screen signup at https://www.huduser.gov/portal/dataset/fmr-api.html. Read-only; it sends nothing to HUD but the area you ask about.",
   "author": {

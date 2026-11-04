@@ -15,13 +15,14 @@
  * Run: npm run verify:mcpb   (after npm run build:mcpb)
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
 
 // Teardown never decides the verdict, but it has to actually run, and it did
 // not on either path. Measured 2026-09-14: process.exit() inside fail()
@@ -47,9 +48,8 @@ if (provided) {
   bundlePath = resolve(provided);
 } else {
   const buildDir = join(repo, "build");
-  const found = existsSync(buildDir) ? readdirSync(buildDir).filter((f) => f.endsWith(".mcpb")) : [];
-  if (found.length !== 1) fail(`expected exactly one .mcpb in build/, found ${found.length}. Run npm run build:mcpb`);
-  bundlePath = join(buildDir, found[0]);
+  bundlePath = join(buildDir, `mcp-fairrent-${pkg.version}.mcpb`);
+  if (!existsSync(bundlePath)) fail(`no bundle for current version ${pkg.version}. Run npm run build:mcpb`);
 }
 console.log(`mcpb-probe: ${bundlePath}`);
 
@@ -122,6 +122,8 @@ try {
   const manifestPath = join(dir, "manifest.json");
   if (!existsSync(manifestPath)) fail("bundle has no manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  if (manifest.version !== pkg.version) fail(`bundle version ${manifest.version} != package version ${pkg.version}; rebuild the current candidate`);
+  ok(`bundle matches package version ${pkg.version}`);
 
   const entry = manifest.server?.entry_point;
   if (!entry) fail("manifest declares no server.entry_point");
@@ -204,6 +206,7 @@ try {
   const init = reply(1);
   if (!init?.result) fail(`no initialize response. stderr: ${err.slice(0, 500)}`);
   ok(`initialize -> ${init.result.serverInfo?.name}@${init.result.serverInfo?.version}`);
+  if (init.result.serverInfo?.version !== manifest.version) fail("server handshake version does not match the bundle manifest");
 
   const tools = reply(2)?.result?.tools;
   if (!Array.isArray(tools) || tools.length === 0) fail(`tools/list returned nothing. stderr: ${err.slice(0, 500)}`);

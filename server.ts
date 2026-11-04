@@ -734,7 +734,7 @@ function acceptedArgsOf(tools: ReadonlyArray<{ name: string; inputSchema?: unkno
 
 export function createServer() {
   const server = new Server(
-    { name: "mcp-fairrent", version: "1.1.0" },
+    { name: "mcp-fairrent", version: "1.2.0" },
     { capabilities: { tools: {} } },
   );
 

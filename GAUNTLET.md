@@ -131,3 +131,10 @@ Adding a build tool moved the audit count, and the count on its own says nothing
 4. **RESOLVED 2026-07-30 — vitest aligned.** fairrent moved 2.1.0 → 4.1.10, matching the siblings; suite still 30/30. The drift was logged as cosmetic and was not — it was the entire reason fairrent alone passed its first CI run on Node 18, i.e. four supposedly identical repos behaving differently for an unrecorded reason.
 5. **`smoke` is in-memory, not stdio.** `verify:pack` and `verify:mcpb` now cover the real-stdio channel, so smoke's remaining job is the live upstream contract. Its name oversells it. (This entry was a second **4** until 2026-09-14 — two gaps sharing one number, so "gap 4" named either.)
 6. ~~**Nothing is published yet.** The package is verified publishable and the bundle is verified installable; `npm publish` and attaching a `.mcpb` to a release are both operator actions.~~ **npm half RESOLVED** — `npm view @haksanlulz/mcp-fairrent version` returns `1.1.0` (2026-10-13). Whether a `.mcpb` is attached to a GitHub release was not checked.
+
+
+### 2026-11-04 — Local release preparation (gpt-6-astra)
+
+Prepared 1.2.0; Add utility-inclusive gross household budgets, burden ratios, remaining monthly income and a 30% budget benchmark. The separate local Civic Workbench compares housing options and recalculates scenarios through this adapter. Package and bundle checks are required before this local candidate is considered ready. No publication, push or deployment is authorized in this task.
+
+Verification outcome (gpt-6-astra): 119 tests; typecheck/build, clean npm installation and all nine live source tools passed. Found and fixed a stale-bundle acceptance defect in mcpb-probe: old 1.1.0 now fails against package 1.2.0; rebuilt 1.2.0 passes initialization/version/list plus a real HUD call with the manifest-injected token. No publish, push or deploy.
