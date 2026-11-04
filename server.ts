@@ -452,8 +452,11 @@ function shapeAffordability(input: {
   bedrooms?: number;
   income?: number;
   size?: number;
+  utilities?: number;
 }) {
-  const { entityid, fmrData, ilData, rent, bedrooms, income, size } = input;
+  const { entityid, fmrData, ilData, rent, bedrooms, income, size, utilities } = input;
+  const utilityCost = utilities ?? 0;
+  const grossRent = rent === undefined ? undefined : rent + utilityCost;
   // The income half can arrive as a refusal rather than a table: HUD's income
   // limits publish later than the FMRs, so a year the FMR table answers can be
   // one the income table rejects. The handler hands that over as a sentinel
@@ -479,14 +482,18 @@ function shapeAffordability(input: {
     }
     const year = (fmrs as any).year;
     const label = BEDROOM_LABELS[bedrooms];
-    const delta = round(rent - fmr, 2);
-    const delta_pct = fmr > 0 ? round(((rent - fmr) / fmr) * 100, 1) : null;
+    const comparedRent = grossRent!;
+    const rentLabel = utilityCost > 0 ? "rent plus tenant-paid utilities" : "rent";
+    const delta = round(comparedRent - fmr, 2);
+    const delta_pct = fmr > 0 ? round(((comparedRent - fmr) / fmr) * 100, 1) : null;
     const verdict =
       delta === 0
-        ? `rent ${money(rent)} is exactly the ${year} Fair Market Rent for a ${label} in ${area}`
-        : `rent ${money(rent)} is ${money(Math.abs(delta))}${delta_pct === null ? "" : ` (${Math.abs(delta_pct)}%)`} ${delta > 0 ? "above" : "below"} the ${year} Fair Market Rent of ${money(fmr)} for a ${label} in ${area}`;
+        ? `${rentLabel} ${money(comparedRent)} is exactly the ${year} Fair Market Rent for a ${label} in ${area}`
+        : `${rentLabel} ${money(comparedRent)} is ${money(Math.abs(delta))}${delta_pct === null ? "" : ` (${Math.abs(delta_pct)}%)`} ${delta > 0 ? "above" : "below"} the ${year} Fair Market Rent of ${money(fmr)} for a ${label} in ${area}`;
     rent_check = {
       rent,
+      monthly_utilities: utilityCost,
+      gross_rent: round(comparedRent, 2),
       bedrooms,
       fmr,
       year,
@@ -585,7 +592,34 @@ function shapeAffordability(input: {
     };
   }
 
-  return { entityid, area, table_years, rent_check, income_check };
+  let housing_budget: Record<string, unknown> | undefined;
+  if (grossRent !== undefined && income !== undefined) {
+    const monthlyIncome = income / 12;
+    const budget = income / 40;
+    const annualCost = grossRent * 12;
+    housing_budget = {
+      annual_gross_income: income,
+      monthly_gross_income: round(monthlyIncome, 2),
+      monthly_housing_cost: round(grossRent, 2),
+      monthly_utilities: utilityCost,
+      utilities_assumed_zero: utilities === undefined,
+      housing_cost_pct: income > 0 ? round(annualCost / income * 100, 2) : null,
+      // Classify before rounding the displayed percentage: a cent above a
+      // threshold still exceeds it, even when the display rounds to 30.00%.
+      cost_burden: income === 0 ? "not_calculable_zero_income"
+        : annualCost > income * 0.5 ? "severely_cost_burdened"
+        : annualCost > income * 0.3 ? "cost_burdened" : "at_or_below_30pct",
+      monthly_budget_30pct: round(budget, 2),
+      max_rent_at_30pct: round(Math.max(0, budget - utilityCost), 2),
+      utilities_exceed_budget: utilityCost > budget,
+      monthly_income_after_housing: round(monthlyIncome - grossRent, 2),
+      annual_income_needed_at_30pct: round(grossRent * 40, 2),
+      note: "Budget arithmetic using gross household income and rent plus the tenant-paid utilities supplied. More than 30% is cost burdened; more than 50% is severely cost burdened. This is a budgeting benchmark, not a voucher payment calculation or program eligibility decision. " +
+        (utilities === undefined ? "No separate utilities supplied: assumes rent includes housing utilities; omitted bills would understate the cost." : "Do not include utilities already covered by rent, telephone, cable, or internet."),
+      source: "https://www2.census.gov/library/publications/2025/demo/acs-61.pdf",
+    };
+  }
+  return { entityid, area, table_years, rent_check, income_check, housing_budget };
 }
 
 /**
@@ -740,7 +774,8 @@ export function createServer() {
           type: "object",
           properties: {
             entityid: { type: "string", description: ENTITYID_DESC },
-            rent: { type: "number", description: "Proposed monthly rent in dollars, to compare against the FMR for the given bedrooms" },
+            rent: { type: "number", description: "Proposed monthly rent in dollars. Together with monthly_utilities, compared against gross FMR. With income, also returns housing_budget." },
+            monthly_utilities: { type: "number", minimum: 0, description: "Additional tenant-paid housing utilities not included in rent (electricity, gas, water/sewer, heating fuel; exclude phone/cable/internet). Requires rent. Omitted assumes no additional utility cost." },
             bedrooms: { type: "number", description: "Bedroom count 0-4 (0 = efficiency/studio); required when rent is given" },
             income: { type: "number", description: "Annual gross household income in dollars, to compare against the 30/50/80% area-median lines" },
             household_size: { type: "number", description: "Family size 1-8; required when income is given" },
@@ -866,6 +901,12 @@ export function createServer() {
         }
         const hasRent = args.rent !== undefined && args.rent !== null;
         const hasIncome = args.income !== undefined && args.income !== null;
+        let utilities: number | undefined;
+        if (args.monthly_utilities !== undefined) {
+          utilities = numeric(args.monthly_utilities);
+          if (!hasRent) throw new Error("monthly_utilities requires rent.");
+          if (!Number.isFinite(utilities) || utilities < 0) throw new Error("monthly_utilities must be a non-negative monthly dollar amount.");
+        }
         if (!hasRent && !hasIncome) {
           throw new Error(
             "nothing to check: pass rent (with bedrooms) for a rent-vs-FMR verdict, income (with household_size) for an income-qualification verdict, or both. For the raw tables use fmr_lookup / income_limits.",
@@ -876,6 +917,7 @@ export function createServer() {
         if (hasRent) {
           rent = numeric(args.rent);
           if (!Number.isFinite(rent) || rent <= 0) throw new Error("rent must be a positive monthly dollar amount");
+          if (!Number.isFinite((rent + (utilities ?? 0)) * 4000)) throw new Error("rent plus utilities is too large to calculate a finite budget.");
           if (args.bedrooms === undefined || args.bedrooms === null) {
             throw new Error("bedrooms is required when rent is given, so the verdict compares the right FMR line (0 = efficiency/studio, through 4)");
           }
@@ -942,7 +984,7 @@ export function createServer() {
               })
             : Promise.resolve(undefined),
         ]);
-        return asJson(withScope(shapeAffordability({ entityid: id, fmrData, ilData, rent, bedrooms, income, size })));
+        return asJson(withScope(shapeAffordability({ entityid: id, fmrData, ilData, rent, bedrooms, income, size, utilities })));
       }
       case "zip_crosswalk": {
         const zip = String(args.zip ?? "").trim();

@@ -68,6 +68,10 @@ Check: `test/server.test.ts` (tagged `spec: qualification-never-overstates`), al
 
 ## §6 Escape log
 
+### 2026-11-03 — Household housing-cost budget (gpt-6-astra)
+
+`affordability_check` accepts additional tenant-paid `monthly_utilities`, compares gross rent to FMR, and returns `housing_budget` when rent and income are supplied. It computes the income share, 30% rent budget after utilities, remaining gross income, and income needed at that benchmark. Categories are classified before rounding; zero income produces an explicitly uncomputable ratio. Omitted utilities are disclosed, and budget arithmetic is separate from program eligibility. Twelve tests added; seven capability checks failed before implementation. Final: 119 tests, typecheck/build, all nine live smoke checks, and a compiled MCP stdio call confirming $2,100 rent + $150 utilities / $60,000 annual income = 45%, with $1,350 rent budget at 30%. Definitions are linked in README. Local only.
+
 ### 2026-11-03 — numeric inputs, incomplete tables, and invalid envelopes (gpt-6-astra)
 
 Blank strings, booleans, and arrays could become zero or one through JavaScript numeric coercion. This could turn an invalid income into a qualifying zero-income household, or a missing HUD amount into a zero-dollar threshold. Numeric parsing now distinguishes those values from real numbers (including legitimate zero income). Affordability comparisons require a positive FMR and all three valid income thresholds. Every endpoint validates its response envelope before caching, so an upstream error/change cannot read as an empty crosswalk or table.

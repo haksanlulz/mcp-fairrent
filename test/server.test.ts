@@ -571,6 +571,71 @@ describe("mcp-fairrent server", () => {
       ["/il/data/", IL_PAYLOAD],
     ]);
 
+    it("compares rent plus utilities to FMR and computes a household budget separately from eligibility", async () => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      const fetchMock = BOTH();
+      vi.stubGlobal("fetch", fetchMock);
+      const client = await connect();
+      const body = bodyOf(await client.callTool({ name: "affordability_check", arguments: {
+        entityid: "3600599999", rent: 2100, monthly_utilities: 150, bedrooms: 2, income: 60000, household_size: 3,
+      } }));
+      expect(body.rent_check).toMatchObject({ rent: 2100, monthly_utilities: 150, gross_rent: 2250, delta: 37, above_fmr: true });
+      expect(body.housing_budget).toMatchObject({
+        monthly_gross_income: 5000, monthly_housing_cost: 2250, housing_cost_pct: 45,
+        cost_burden: "cost_burdened", monthly_budget_30pct: 1500, max_rent_at_30pct: 1350,
+        monthly_income_after_housing: 2750, annual_income_needed_at_30pct: 90000,
+        utilities_assumed_zero: false,
+      });
+      expect(body.income_check.categories.very_low_50pct.qualifies).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      [1200, "at_or_below_30pct"], [1200.01, "cost_burdened"],
+      [2000, "cost_burdened"], [2000.01, "severely_cost_burdened"],
+    ])("classifies a monthly cost of %s before rounding percentages", async (rent, burden) => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      vi.stubGlobal("fetch", BOTH());
+      const client = await connect();
+      const body = bodyOf(await client.callTool({ name: "affordability_check", arguments: {
+        entityid: "3600599999", rent, bedrooms: 2, income: 48000, household_size: 3,
+      } }));
+      expect(body.housing_budget.cost_burden).toBe(burden);
+      expect(body.housing_budget.utilities_assumed_zero).toBe(true);
+    });
+
+    it("keeps zero-income ratios undefined and never offers a negative rent budget", async () => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      vi.stubGlobal("fetch", BOTH());
+      const client = await connect();
+      const body = bodyOf(await client.callTool({ name: "affordability_check", arguments: {
+        entityid: "3600599999", rent: 1000, monthly_utilities: 150, bedrooms: 2, income: 0, household_size: 3,
+      } }));
+      expect(body.housing_budget).toMatchObject({ housing_cost_pct: null, cost_burden: "not_calculable_zero_income", max_rent_at_30pct: 0, utilities_exceed_budget: true });
+      expect(body.income_check.categories.extremely_low_30pct.qualifies).toBe(true);
+    });
+
+    it.each([-1, "", false, null, []].map((value) => ({ value })))("rejects invalid utility amount $value before querying", async ({ value }) => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      const fetchMock = BOTH();
+      vi.stubGlobal("fetch", fetchMock);
+      const client = await connect();
+      const res = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 1000, bedrooms: 2, monthly_utilities: value } });
+      expect(res.isError).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("rejects utilities without rent and omits budgeting on a rent-only lookup", async () => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      vi.stubGlobal("fetch", BOTH());
+      const client = await connect();
+      const bad = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 48000, household_size: 3, monthly_utilities: 100 } });
+      expect(bad.isError).toBe(true);
+      const rentOnly = bodyOf(await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 1000, bedrooms: 2, monthly_utilities: 100 } }));
+      expect(rentOnly.rent_check.gross_rent).toBe(1100);
+      expect(rentOnly.housing_budget).toBeUndefined();
+    });
+
     it.each([false, true, "", "   ", [], [1], {}].map((value) => ({ value })))("rejects non-numeric input $value before querying", async ({ value: bad }) => {
       vi.stubEnv("HUD_API_TOKEN", "test-token");
       const fetchMock = BOTH();

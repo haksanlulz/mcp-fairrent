@@ -52,8 +52,9 @@ if (bronxFips) {
   // the README worked example, answered server-side
   await check(
     "affordability_check",
-    { entityid: bronxFips, rent: 2600, bedrooms: 2, income: 48000, household_size: 3 },
-    (b) => typeof b.rent_check?.delta === "number" && !!b.rent_check?.verdict && !!b.income_check?.verdict,
+    { entityid: bronxFips, rent: 2600, monthly_utilities: 150, bedrooms: 2, income: 48000, household_size: 3 },
+    (b) => typeof b.rent_check?.delta === "number" && !!b.rent_check?.verdict && !!b.income_check?.verdict &&
+      b.rent_check.gross_rent === 2750 && b.housing_budget?.housing_cost_pct === 68.75 && b.housing_budget?.max_rent_at_30pct === 1050,
   );
 } else {
   failed++;

@@ -10,7 +10,7 @@ For anyone answering "is this rent affordable here, and who qualifies for help?"
 |------|--------------|
 | `fmr_lookup` | Fair Market Rent for an area, by bedroom count (efficiency through 4BR). |
 | `income_limits` | The 30% / 50% / 80% AMI income thresholds for an area; pass a household size for the one line that applies. The 50% line is the usual Section 8 voucher cutoff. |
-| `affordability_check` | The computed verdict: how far a rent sits above or below FMR for a bedroom size (dollars and percent), and which income bands (30/50/80% AMI) a household qualifies under. The arithmetic is done server-side, with the underlying numbers and table year for citation. |
+| `affordability_check` | Compare rent plus optional `monthly_utilities` to FMR and household income to AMI bands. With both rent and income, also returns `housing_budget`: income share spent on housing, cost-burden category, rent budget at 30% of gross income after utilities, and income remaining after housing. Published table years and the input assumptions remain visible. |
 | `zip_crosswalk` | Map a ZIP to the county, tract, CBSA, CBSA division, congressional district, or county subdivision it sits in, with city/state and all four of HUD's address shares so you pick the right one. |
 | `list_counties` | Counties in a state with their FIPS entity ids, to look up by county name. In New England, one row per town, with the town name and a combined area label. |
 | `list_metro_areas` | HUD metro areas (CBSAs) with their codes. |
@@ -19,6 +19,10 @@ For anyone answering "is this rent affordable here, and who qualifies for help?"
 | `geo_to_zips` | The reverse crosswalk: every ZIP inside a county, tract, metro, CBSA division, congressional district, or county subdivision, with residential-address shares and city/state. |
 
 ## Install
+
+For a household budget, pass `rent`, `bedrooms`, annual gross `income`, `household_size`, and optionally `monthly_utilities`. Utilities are additional housing bills the tenant pays, excluding amounts already included in rent, phone, cable, and internet. Omitting the amount assumes no additional bills and marks that assumption in the result. FMR is a gross-rent benchmark ([HUD FMR documentation](https://www.huduser.gov/portal/datasets/fmr.html)); `rent_check.gross_rent` and its gap include the supplied utilities. For example, $2,100 rent plus $150 utilities on $60,000 annual gross income costs 45% of monthly income, leaves $2,750 before other expenses and taxes, and gives a $1,350 rent budget at the 30% benchmark after utilities. These budget calculations are separate from HUD program eligibility.
+
+The cost-burden categories use more than 30% and more than 50% of income, classified before rounding the displayed percentage ([Census housing affordability definitions](https://www2.census.gov/library/publications/2025/demo/acs-61.pdf)). With zero income, the ratio is `null` and the category says it cannot be calculated; a negative rent budget is never suggested.
 
 `affordability_check` rejects blank, boolean, or structured numeric inputs instead of treating them as zero. Income verdicts require valid positive thresholds for all three bands; missing bands cannot establish qualification or disqualification. An unexpected HUD response is reported as an error, never as an empty table, and is not cached.
 
