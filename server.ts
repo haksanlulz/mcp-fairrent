@@ -241,11 +241,31 @@ export function clearHudCache(): void {
   cache.clear();
 }
 
+/** Reject changed/error envelopes before either normalization or caching. */
+function validateHudData(path: string, value: any): void {
+  const object = (v: any) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const rows = (v: any) => Array.isArray(v) && v.every(object);
+  let valid = false;
+  if (path.startsWith("/fmr/listCounties/") || path === "/fmr/listMetroAreas") {
+    valid = rows(value);
+  } else if (object(value)) {
+    if (path === "/usps") valid = rows(value.results);
+    else if (path.startsWith("/fmr/statedata/")) valid = rows(value.metroareas) && rows(value.counties);
+    else if (path.startsWith("/fmr/data/")) valid = object(value.basicdata) || rows(value.basicdata);
+    else if (path.startsWith("/il/data/")) valid = ["extremely_low", "very_low", "low"].some((k) => object(value[k]));
+    else if (path.startsWith("/mtspil/data/")) valid = [20, 30, 40, 50, 60, 70, 80].some((p) => object(value[`${p}percent`]));
+  }
+  if (!valid) {
+    throw new PermanentError(`HUD ${path} returned an unexpected response shape; no empty result or affordability verdict can be inferred from it.`);
+  }
+}
+
 async function hudGet(path: string, params: Record<string, string> = {}): Promise<any> {
   const key = `${path}?${JSON.stringify(params)}`;
   const hit = cacheGet(key);
   if (hit !== undefined) return hit;
   const value = await hudGetOnce(path, params);
+  validateHudData(path, value);
   cacheSet(key, value);
   return value;
 }
@@ -265,22 +285,27 @@ async function hudGetOnce(path: string, params: Record<string, string> = {}): Pr
     } catch {
       throw new PermanentError(`HUD ${path} returned non-JSON (status ${res.status}): ${body.slice(0, 200)}`);
     }
-    if (!res.ok || json.error) {
+    if (!res.ok || json?.error) {
       // json.error can be an object; stringify it rather than shipping "[object Object]".
-      const detail = json.error !== undefined
+      const detail = json?.error !== undefined
         ? (typeof json.error === "string" ? json.error : JSON.stringify(json.error))
         : body.slice(0, 200);
       throw new HttpError(`HUD ${path} error (status ${res.status}): ${detail}`, res.status);
     }
-    return json.data ?? json;
+    return json?.data ?? json;
   });
 }
 
 // USPS ratios arrive at full double precision (0.044077448175895165); four
 // decimal places is more than address-share data supports and far easier on
 // the reader.
+function numeric(v: unknown): number {
+  if (typeof v !== "number" && (typeof v !== "string" || v.trim() === "")) return NaN;
+  return Number(v);
+}
+
 function ratio(v: unknown): number | undefined {
-  const n = Number(v);
+  const n = numeric(v);
   return Number.isFinite(n) ? Math.round(n * 10000) / 10000 : undefined;
 }
 
@@ -448,8 +473,8 @@ function shapeAffordability(input: {
       );
     }
     const raw = (fmrs as any)[BEDROOM_FIELDS[bedrooms]];
-    const fmr = Number(raw);
-    if (raw === undefined || raw === null || !Number.isFinite(fmr)) {
+    const fmr = numeric(raw);
+    if (!Number.isFinite(fmr) || fmr <= 0) {
       throw new Error(`HUD's FMR table for ${area} has no ${BEDROOM_LABELS[bedrooms]} line`);
     }
     const year = (fmrs as any).year;
@@ -483,8 +508,10 @@ function shapeAffordability(input: {
     const categories: Record<string, { limit: number; qualifies: boolean; readout: string }> = {};
     let lowestQualified: (typeof bands)[number] | undefined;
     for (const band of bands) {
-      const limit = Number((shapedIl as any)[band.key]);
-      if (!Number.isFinite(limit)) continue; // band missing from HUD's table: leave it out rather than compare against NaN
+      const limit = numeric((shapedIl as any)[band.key]);
+      if (!Number.isFinite(limit) || limit <= 0) {
+        throw new Error(`HUD's income-limit table for ${area} is incomplete for the ${size}-person column (${band.key}); no income verdict can be computed.`);
+      }
       const qualifies = income <= limit; // HUD limits are at-or-below
       if (qualifies && !lowestQualified) lowestQualified = band;
       const voucherTag = band.key === "very_low_50pct" ? " — the usual Section 8 voucher income limit" : "";
@@ -500,7 +527,7 @@ function shapeAffordability(input: {
       throw new Error(`HUD's income-limit table for ${area} has no ${size}-person column`);
     }
     const year = shapedIl.year;
-    const ami = Number(shapedIl.median_income);
+    const ami = numeric(shapedIl.median_income);
     const verdict = lowestQualified
       ? `a ${size}-person household with annual income ${money(income)} in ${area} is ${lowestQualified.name} (at or below ${lowestQualified.pct}) under the ${year} HUD income limits${
           lowestQualified.key === "low_80pct"
@@ -823,7 +850,7 @@ export function createServer() {
       case "income_limits": {
         const id = String(args.entityid ?? "").trim();
         if (!id) throw new Error(ENTITYID_REQUIRED);
-        const size = args.household_size !== undefined ? Number(args.household_size) : undefined;
+        const size = args.household_size !== undefined ? numeric(args.household_size) : undefined;
         if (size !== undefined && (!Number.isInteger(size) || size < 1 || size > 8)) {
           throw new Error("household_size must be an integer 1-8");
         }
@@ -847,12 +874,12 @@ export function createServer() {
         let rent: number | undefined;
         let bedrooms: number | undefined;
         if (hasRent) {
-          rent = Number(args.rent);
+          rent = numeric(args.rent);
           if (!Number.isFinite(rent) || rent <= 0) throw new Error("rent must be a positive monthly dollar amount");
           if (args.bedrooms === undefined || args.bedrooms === null) {
             throw new Error("bedrooms is required when rent is given, so the verdict compares the right FMR line (0 = efficiency/studio, through 4)");
           }
-          bedrooms = Number(args.bedrooms);
+          bedrooms = numeric(args.bedrooms);
           if (!Number.isInteger(bedrooms) || bedrooms < 0 || bedrooms > 4) {
             throw new Error("bedrooms must be an integer 0-4 (0 = efficiency/studio; HUD FMR tables stop at four bedrooms)");
           }
@@ -860,12 +887,12 @@ export function createServer() {
         let income: number | undefined;
         let size: number | undefined;
         if (hasIncome) {
-          income = Number(args.income);
+          income = numeric(args.income);
           if (!Number.isFinite(income) || income < 0) throw new Error("income must be a non-negative annual dollar amount");
           if (args.household_size === undefined || args.household_size === null) {
             throw new Error("household_size is required when income is given, so the verdict compares the right income-limit column (1-8)");
           }
-          size = Number(args.household_size);
+          size = numeric(args.household_size);
           if (!Number.isInteger(size) || size < 1 || size > 8) {
             throw new Error(
               "household_size must be an integer 1-8 — HUD income-limit tables stop at 8 people (for a larger household, HUD's convention is the 8-person limit plus 8% of the 4-person limit per additional person, computed from income_limits)",
@@ -958,7 +985,7 @@ export function createServer() {
       case "mtsp_income_limits": {
         const id = String(args.entityid ?? "").trim();
         if (!id) throw new Error(ENTITYID_REQUIRED);
-        const size = args.household_size !== undefined ? Number(args.household_size) : undefined;
+        const size = args.household_size !== undefined ? numeric(args.household_size) : undefined;
         if (size !== undefined && (!Number.isInteger(size) || size < 1 || size > 8)) {
           throw new Error("household_size must be an integer 1-8");
         }

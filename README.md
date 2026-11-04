@@ -20,6 +20,8 @@ For anyone answering "is this rent affordable here, and who qualifies for help?"
 
 ## Install
 
+`affordability_check` rejects blank, boolean, or structured numeric inputs instead of treating them as zero. Income verdicts require valid positive thresholds for all three bands; missing bands cannot establish qualification or disqualification. An unexpected HUD response is reported as an error, never as an empty table, and is not cached.
+
 Nothing to clone. Point your MCP client at it and npm fetches it on first run:
 
 ```json

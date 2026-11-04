@@ -123,6 +123,41 @@ describe("mcp-fairrent server", () => {
     ]);
   });
 
+  it.each([
+    { name: "fmr_lookup", args: { entityid: "3600599999" } },
+    { name: "income_limits", args: { entityid: "3600599999" } },
+    { name: "mtsp_income_limits", args: { entityid: "3600599999" } },
+    { name: "affordability_check", args: { entityid: "3600599999", rent: 1000, bedrooms: 2 } },
+    { name: "zip_crosswalk", args: { zip: "10451" } },
+    { name: "geo_to_zips", args: { from: "county", geoid: "36005" } },
+    { name: "state_fmr_overview", args: { state: "NY" } },
+    { name: "list_counties", args: { state: "NY" } },
+    { name: "list_metro_areas", args: {} },
+  ])("$name refuses a malformed HUD response instead of reporting empty data", async ({ name, args }) => {
+    vi.stubEnv("HUD_API_TOKEN", "test-token");
+    const fetchMock = mockFetch({ data: { message: "temporarily unavailable" } });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const result: any = await client.callTool({ name, arguments: args });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/unexpected.*response/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not cache an invalid crosswalk and still accepts a legitimate empty result", async () => {
+    vi.stubEnv("HUD_API_TOKEN", "test-token");
+    const fetchMock = mockFetch({ data: {} });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const call = { name: "zip_crosswalk", arguments: { zip: "10451" } };
+    expect((await client.callTool(call)).isError).toBe(true);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: { results: [] } })));
+    const recovered = await client.callTool(call);
+    expect(recovered.isError).not.toBe(true);
+    expect(bodyOf(recovered).matches).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("fmr_lookup hits the entity path with a bearer token and shapes bedroom rents", async () => {
     vi.stubEnv("HUD_API_TOKEN", "test-token");
     const fetchMock = mockFetch(FMR_PAYLOAD);
@@ -535,6 +570,47 @@ describe("mcp-fairrent server", () => {
       ["/fmr/data/", FMR_PAYLOAD],
       ["/il/data/", IL_PAYLOAD],
     ]);
+
+    it.each([false, true, "", "   ", [], [1], {}].map((value) => ({ value })))("rejects non-numeric input $value before querying", async ({ value: bad }) => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      const fetchMock = BOTH();
+      vi.stubGlobal("fetch", fetchMock);
+      const client = await connect();
+      for (const values of [
+        { income: bad, household_size: 3 }, { income: 0, household_size: bad },
+        { rent: bad, bedrooms: 2 }, { rent: 1000, bedrooms: bad },
+      ]) {
+        const result = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", ...values } });
+        expect(result.isError).toBe(true);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([null, "", " ", false, [], undefined].map((value) => ({ value })))("withholds income verdicts for a missing or invalid threshold $value", async ({ value: bad }) => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      const table = structuredClone(IL_PAYLOAD) as any;
+      table.data.very_low.il50_p3 = bad;
+      vi.stubGlobal("fetch", mockFetch(table));
+      const client = await connect();
+      const result: any = await client.callTool({ name: "affordability_check", arguments: {
+        entityid: "3600599999", income: 90000, household_size: 3,
+      } });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/incomplete.*3-person/i);
+    });
+
+    it.each([null, "", " ", false, [], 0, -10].map((value) => ({ value })))("refuses an invalid FMR value $value", async ({ value: bad }) => {
+      vi.stubEnv("HUD_API_TOKEN", "test-token");
+      const table = structuredClone(FMR_PAYLOAD) as any;
+      table.data.basicdata["Two-Bedroom"] = bad;
+      vi.stubGlobal("fetch", mockFetch(table));
+      const client = await connect();
+      const result: any = await client.callTool({ name: "affordability_check", arguments: {
+        entityid: "3600599999", rent: 2000, bedrooms: 2,
+      } });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/two-bedroom/i);
+    });
 
     it("answers a combined rent-and-income call: rent gap and income bands together", async () => {
       vi.stubEnv("HUD_API_TOKEN", "test-token");
