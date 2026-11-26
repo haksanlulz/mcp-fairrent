@@ -24,7 +24,7 @@ let failed = 0;
 async function check(name: string, args: Record<string, unknown>, ok: (b: any) => boolean) {
   try {
     const res: any = await client.callTool({ name, arguments: args });
-    const body = JSON.parse(res.content[0].text);
+    const body = JSON.parse(res.content[1].text);
     if (ok(body)) console.log(`ok   ${name}`);
     else { failed++; console.error(`FAIL ${name}: unexpected shape\n${JSON.stringify(body).slice(0, 300)}`); }
   } catch (e: any) {
@@ -41,7 +41,7 @@ await check("list_metro_areas", {}, (b) => Array.isArray(b.metros) && b.metros.l
 const bronxFips = await (async () => {
   try {
     const res: any = await client.callTool({ name: "list_counties", arguments: { state: "NY" } });
-    const rows = JSON.parse(res.content[0].text).counties as any[];
+    const rows = JSON.parse(res.content[1].text).counties as any[];
     return rows.find((c) => /bronx/i.test(c.county_name))?.fips_code;
   } catch { return undefined; }
 })();

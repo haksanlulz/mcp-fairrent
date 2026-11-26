@@ -42,7 +42,7 @@ function mockFetchRoutes(routes: Array<[fragment: string, payload: unknown]>) {
   });
 }
 function bodyOf(res: any) {
-  return JSON.parse(res.content[0].text);
+  return JSON.parse(res.content[1].text);
 }
 
 // The tools that take an entityid. Both the schema description and the thrown
@@ -140,7 +140,7 @@ describe("mcp-fairrent server", () => {
     const client = await connect();
     const result: any = await client.callTool({ name, arguments: args });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(/unexpected.*response/i);
+    expect(result.content[1].text).toMatch(/unexpected.*response/i);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -235,7 +235,7 @@ describe("mcp-fairrent server", () => {
     {
       const res: any = await client.callTool({ name: "income_limits", arguments: { entityid: "x", household_size: 9 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/1-8/);
+      expect(res.content[1].text).toMatch(/1-8/);
     }
   });
 
@@ -263,12 +263,12 @@ describe("mcp-fairrent server", () => {
     {
       const res: any = await client.callTool({ name: "zip_crosswalk", arguments: { zip: "1045" } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/5-digit/);
+      expect(res.content[1].text).toMatch(/5-digit/);
     }
     {
       const res: any = await client.callTool({ name: "zip_crosswalk", arguments: { zip: "10451", to: "planet" } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/unknown target/);
+      expect(res.content[1].text).toMatch(/unknown target/);
     }
   });
 
@@ -381,7 +381,7 @@ describe("mcp-fairrent server", () => {
     {
       const res: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "NY" } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/huduser\.gov/);
+      expect(res.content[1].text).toMatch(/huduser\.gov/);
     }
   });
 
@@ -392,7 +392,7 @@ describe("mcp-fairrent server", () => {
     {
       const res: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "NY" } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/Unauthenticated/);
+      expect(res.content[1].text).toMatch(/Unauthenticated/);
     }
   });
 
@@ -510,7 +510,7 @@ describe("mcp-fairrent server", () => {
       if (name === "affordability_check") Object.assign(args, { rent: 2600, bedrooms: 2 });
       const res: any = await client.callTool({ name, arguments: args });
       expect(res.isError, name).toBe(true);
-      const msg = String(res.content[0].text);
+      const msg = String(res.content[1].text);
       expect(msg, name).toContain("zip_crosswalk");
       expect(msg, name).toContain("99999");
       expect(msg, name).not.toMatch(/state code/i); // HUD 400s /fmr/data/NY
@@ -661,7 +661,7 @@ describe("mcp-fairrent server", () => {
         entityid: "3600599999", income: 90000, household_size: 3,
       } });
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toMatch(/incomplete.*3-person/i);
+      expect(result.content[1].text).toMatch(/incomplete.*3-person/i);
     });
 
     it.each([null, "", " ", false, [], 0, -10].map((value) => ({ value })))("refuses an invalid FMR value $value", async ({ value: bad }) => {
@@ -674,7 +674,7 @@ describe("mcp-fairrent server", () => {
         entityid: "3600599999", rent: 2000, bedrooms: 2,
       } });
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toMatch(/two-bedroom/i);
+      expect(result.content[1].text).toMatch(/two-bedroom/i);
     });
 
     it("answers a combined rent-and-income call: rent gap and income bands together", async () => {
@@ -817,17 +817,17 @@ describe("mcp-fairrent server", () => {
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999" } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/nothing to check/);
+      expect(res.content[1].text).toMatch(/nothing to check/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 2600 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/bedrooms/);
+      expect(res.content[1].text).toMatch(/bedrooms/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 48000 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/household_size/);
+      expect(res.content[1].text).toMatch(/household_size/);
     }
       expect(fetchMock).not.toHaveBeenCalled(); // validation fires before any HUD call
     });
@@ -839,7 +839,7 @@ describe("mcp-fairrent server", () => {
       const client = await connect();
       const res: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "3600599999", yeer: 2026 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/fmr_lookup does not accept "yeer" \(did you mean "year"\?\)/);
+      expect(res.content[1].text).toMatch(/fmr_lookup does not accept "yeer" \(did you mean "year"\?\)/);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
@@ -851,22 +851,22 @@ describe("mcp-fairrent server", () => {
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: 2600, bedrooms: 5 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/0-4/);
+      expect(res.content[1].text).toMatch(/0-4/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: 2600, bedrooms: 2.5 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/0-4/);
+      expect(res.content[1].text).toMatch(/0-4/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", income: 48000, household_size: 9 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/1-8/);
+      expect(res.content[1].text).toMatch(/1-8/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", income: 48000, household_size: 0 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/1-8/);
+      expect(res.content[1].text).toMatch(/1-8/);
     }
       expect(fetchMock).not.toHaveBeenCalled();
     });
@@ -879,17 +879,17 @@ describe("mcp-fairrent server", () => {
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: 0, bedrooms: 2 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/rent/);
+      expect(res.content[1].text).toMatch(/rent/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: -100, bedrooms: 2 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/rent/);
+      expect(res.content[1].text).toMatch(/rent/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", income: -1, household_size: 3 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/income/);
+      expect(res.content[1].text).toMatch(/income/);
     }
       expect(fetchMock).not.toHaveBeenCalled();
     });
@@ -904,7 +904,7 @@ describe("mcp-fairrent server", () => {
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "METRO123", rent: 2600, bedrooms: 2 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/county entityid/);
+      expect(res.content[1].text).toMatch(/county entityid/);
     }
     });
 
@@ -919,12 +919,12 @@ describe("mcp-fairrent server", () => {
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 2600, bedrooms: 4 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/four-bedroom/);
+      expect(res.content[1].text).toMatch(/four-bedroom/);
     }
       {
       const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 48000, household_size: 3 } });
       expect(res.isError).toBe(true);
-      expect(res.content[0].text).toMatch(/3-person/);
+      expect(res.content[1].text).toMatch(/3-person/);
     }
     });
 
@@ -1120,7 +1120,7 @@ describe("affordability_check across two table years", () => {
       arguments: { entityid: "3600599999", income: 48000, household_size: 3, year: "2027" },
     });
     expect(res.isError).toBe(true);
-    const msg = String(res.content[0].text);
+    const msg = String(res.content[1].text);
     expect(msg).toMatch(/income-limit tables publish on a later cycle/);
     // And it does not blame the publication lag ALONE. Live 2026-09-14,
     // /il/data answers the same 400 "Invalid year" for 2027 (ahead of the
@@ -1148,7 +1148,7 @@ describe("affordability_check across two table years", () => {
       arguments: { entityid: "3600599999", income: 48000, household_size: 3 },
     });
     expect(res.isError).toBe(true);
-    const msg = String(res.content[0].text);
+    const msg = String(res.content[1].text);
     expect(msg).toMatch(/Invalid year/);
     expect(msg).not.toMatch(/later cycle/);
     expect(msg).not.toMatch(/Re-run affordability_check with no year/);
@@ -1167,8 +1167,8 @@ describe("affordability_check across two table years", () => {
       arguments: { entityid: "36005", income: 48000, household_size: 3 },
     });
     expect(res.isError).toBe(true);
-    expect(String(res.content[0].text)).toMatch(/Missing or invalid value/);
-    expect(String(res.content[0].text)).not.toMatch(/later cycle/);
+    expect(String(res.content[1].text)).toMatch(/Missing or invalid value/);
+    expect(String(res.content[1].text)).not.toMatch(/later cycle/);
   });
 });
 
@@ -1270,7 +1270,7 @@ describe("mtsp_income_limits", () => {
     const client = await connect();
     const res: any = await client.callTool({ name: "mtsp_income_limits", arguments: { entityid: "x", household_size: 12 } });
     expect(res.isError).toBe(true);
-    expect(res.content[0].text).toContain("1-8");
+    expect(res.content[1].text).toContain("1-8");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -1341,7 +1341,7 @@ describe("geo_to_zips", () => {
     const client = await connect();
     const res: any = await client.callTool({ name: "geo_to_zips", arguments: { from: "planet", geoid: "1" } });
     expect(res.isError).toBe(true);
-    expect(res.content[0].text).toContain("tract, county");
+    expect(res.content[1].text).toContain("tract, county");
   });
 });
 
@@ -1352,8 +1352,8 @@ describe("sibling-standard hardening", () => {
     const client = await connect();
     const res: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "3600599999" } });
     expect(res.isError).toBe(true);
-    expect(res.content[0].text).toContain("Error:");
-    expect(res.content[0].text).toContain("quota exceeded");
+    expect(res.content[1].text).toContain("Error:");
+    expect(res.content[1].text).toContain("quota exceeded");
   });
 
   it("zip_crosswalk carries city/state and an empty result explains itself", async () => {
@@ -1560,7 +1560,7 @@ describe("environment knobs", () => {
     expect(busy).toHaveBeenCalledTimes(1);
     expect(elapsed).toBeLessThan(2000);
     // And it reports HUD's own failure, not the deadline as if it were one.
-    expect(String(res.content[0].text)).toMatch(/HUD \/fmr\/data\/3600599999/);
+    expect(String(res.content[1].text)).toMatch(/HUD \/fmr\/data\/3600599999/);
   });
 
   it("a nonsense HUD_HTTP_ATTEMPTS still makes the request and reports the real error", async () => {
@@ -1574,8 +1574,8 @@ describe("environment knobs", () => {
     const client = await connect();
     const res: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "3600599999" } });
     expect(res.isError).toBe(true);
-    expect(res.content[0].text).toContain("HUD /fmr/data/3600599999");
-    expect(res.content[0].text).not.toContain("undefined");
+    expect(res.content[1].text).toContain("HUD /fmr/data/3600599999");
+    expect(res.content[1].text).not.toContain("undefined");
     expect(bad).toHaveBeenCalledTimes(3); // the documented default, not zero
   });
 
