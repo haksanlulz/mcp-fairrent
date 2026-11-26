@@ -17,8 +17,21 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 const HUD_API = "https://www.huduser.gov/hudapi/public";
-const CONTACT = process.env.HUD_CONTACT || "mcp-fairrent (github.com/haksanlulz/mcp-fairrent)";
-const UA = `mcp-fairrent/1.0 (${CONTACT})`;
+const DEFAULT_CONTACT = "mcp-fairrent (github.com/haksanlulz/mcp-fairrent)";
+/**
+ * A header value that Node's fetch refuses (a line break, NUL or other control character) fails every
+ * call, and fetch quotes the whole value in its error, which reaches the model (MCP security audit
+ * 2026-11-25). HUD_CONTACT outside printable ASCII, or over 200 characters, falls back to the default.
+ */
+function userAgent(): string {
+  const raw = process.env.HUD_CONTACT?.trim();
+  let contact = DEFAULT_CONTACT;
+  if (raw) {
+    if (/^[\x20-\x7e]{1,200}$/.test(raw)) contact = raw;
+    else knobWarn("HUD_CONTACT", raw, DEFAULT_CONTACT, "a header can carry printable ASCII only, up to 200 characters");
+  }
+  return `mcp-fairrent/1.0 (${contact})`;
+}
 
 // USPS crosswalk type codes (HUD; full 12-type table verified against the
 // API docs 2026-08-23). zip_crosswalk uses the ZIP->geography half; geo_to_zips
@@ -193,7 +206,13 @@ async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function token(): string {
-  const t = process.env.HUD_API_TOKEN;
+  const t = process.env.HUD_API_TOKEN?.trim();
+  // Never quote the value: this message is returned to the model (see userAgent above).
+  if (t && !/^[\x21-\x7e]+$/.test(t)) {
+    throw new Error(
+      "HUD_API_TOKEN holds a character a request header cannot carry (a space, line break or control character). Set it again with the token alone.",
+    );
+  }
   if (!t) {
     throw new Error(
       "HUD_API_TOKEN is not set. Get a free token at https://www.huduser.gov/portal/dataset/fmr-api.html (one-screen signup) and set HUD_API_TOKEN.",
@@ -275,7 +294,7 @@ async function hudGetOnce(path: string, params: Record<string, string> = {}): Pr
     const qs = new URLSearchParams(params);
     const url = `${HUD_API}${path}${qs.toString() ? `?${qs}` : ""}`;
     const res = await fetch(url, {
-      headers: { Accept: "application/json", "User-Agent": UA, Authorization: `Bearer ${token()}` },
+      headers: { Accept: "application/json", "User-Agent": userAgent(), Authorization: `Bearer ${token()}` },
       signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
     });
     const body = await res.text();

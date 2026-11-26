@@ -1648,3 +1648,58 @@ describe("response cache", () => {
     expect(good).toHaveBeenCalled();
   });
 });
+
+// MCP security audit 2026-11-25 (lower-severity: "two env values not sanitised"). Worse than listed,
+// verified 2026-11-26: Node's fetch refuses a header value holding a line break or NUL and quotes the
+// whole value in its error, which this server returns to the model, so a token with a stray character
+// was handed to the model in full. The stub builds real Headers, so it fails exactly as fetch does.
+describe("header values from the environment", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+  const headerCheckingFetch = () =>
+    vi.fn(async (_url: any, init: any) => {
+      new Headers(init?.headers);
+      return new Response(JSON.stringify(FMR_PAYLOAD), { status: 200, headers: { "content-type": "application/json" } });
+    });
+  const allText = (r: any) => r.content.map((c: any) => c.text).join("\n");
+
+  it.each(["SECRET-TOKEN-123\r\nX: y", "SECRET\tTOKEN-123", "SECRET TOKEN-123"])(
+    "RED LEG: a token a header cannot carry is refused without quoting it (%j)",
+    async (bad) => {
+      vi.stubEnv("HUD_API_TOKEN", bad);
+      const fetchMock = headerCheckingFetch();
+      vi.stubGlobal("fetch", fetchMock);
+      const client = await connect();
+      const r: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "3600599999" } });
+      expect(r.isError).toBe(true);
+      expect(allText(r)).not.toMatch(/TOKEN-123/);
+      expect(allText(r)).toMatch(/HUD_API_TOKEN/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a token with only surrounding whitespace is trimmed and works", async () => {
+    vi.stubEnv("HUD_API_TOKEN", "  good-token\n");
+    const fetchMock = headerCheckingFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const r: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "3600599999" } });
+    expect(r.isError).toBeFalsy();
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer good-token");
+  });
+
+  it("RED LEG: a HUD_CONTACT with a line break falls back to the default instead of breaking every call", async () => {
+    vi.stubEnv("HUD_API_TOKEN", "good-token");
+    vi.stubEnv("HUD_CONTACT", "me@example.com\r\nX-Evil: 1");
+    const fetchMock = headerCheckingFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const r: any = await client.callTool({ name: "fmr_lookup", arguments: { entityid: "3600599999" } });
+    expect(r.isError).toBeFalsy();
+    const ua = fetchMock.mock.calls[0][1].headers["User-Agent"];
+    expect(ua).not.toMatch(/X-Evil/);
+    expect(ua).toMatch(/^mcp-fairrent\//);
+  });
+});
