@@ -732,6 +732,30 @@ function acceptedArgsOf(tools: ReadonlyArray<{ name: string; inputSchema?: unkno
   return Object.keys(props ?? {});
 }
 
+// MCP security audit 2026-11-25: every tool declares its hints; withAnnotations
+// refuses to list a tool that has none, so a new tool cannot ship unclassified.
+// Every tool here only reads, from HUD's public API (open world).
+const READ_REMOTE = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+const TOOL_ANNOTATIONS: Record<string, typeof READ_REMOTE> = {
+  fmr_lookup: READ_REMOTE,
+  income_limits: READ_REMOTE,
+  affordability_check: READ_REMOTE,
+  zip_crosswalk: READ_REMOTE,
+  mtsp_income_limits: READ_REMOTE,
+  state_fmr_overview: READ_REMOTE,
+  geo_to_zips: READ_REMOTE,
+  list_counties: READ_REMOTE,
+  list_metro_areas: READ_REMOTE,
+};
+
+function withAnnotations<T extends { name: string }>(tools: T[]): (T & { annotations: (typeof TOOL_ANNOTATIONS)[string] })[] {
+  return tools.map((t) => {
+    const annotations = TOOL_ANNOTATIONS[t.name];
+    if (!annotations) throw new Error(`tool ${t.name} has no annotations: add it to TOOL_ANNOTATIONS`);
+    return { ...t, annotations };
+  });
+}
+
 export function createServer() {
   const server = new Server(
     { name: "mcp-fairrent", version: "1.2.0" },
@@ -857,7 +881,7 @@ export function createServer() {
         inputSchema: { type: "object", properties: {} },
       },
   ];
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: withAnnotations(TOOLS) }));
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const { name, arguments: args = {} } = req.params;
