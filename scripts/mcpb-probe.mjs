@@ -222,8 +222,15 @@ try {
     send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_metro_areas", arguments: {} } });
     await wait(12000);
     const called = reply(3);
-    const body = called?.result?.content?.[0]?.text ?? "";
     if (!called?.result) fail(`tools/call returned no result. stderr: ${err.slice(0, 500)}`);
+    // Every result opens with the untrusted-content label (content[0]); the data is the
+    // first text block after it.
+    const content = called.result.content ?? [];
+    const label = content[0]?.text ?? "";
+    if (!label.startsWith("[UNTRUSTED THIRD-PARTY CONTENT]")) {
+      fail(`tools/call result does not open with the untrusted-content label: ${label.slice(0, 300)}`);
+    }
+    const body = content.slice(1).find((c) => c?.type === "text")?.text ?? "";
     if (called.result.isError) fail(`tools/call failed with the injected token: ${body.slice(0, 300)}`);
     if (!body.includes("cbsa_code")) fail(`tools/call answered without metro rows: ${body.slice(0, 300)}`);
     ok("a live HUD call answered, so the user_config token reached the server");
