@@ -8,6 +8,7 @@
     },
     "description": "Affordability verdicts computed server-side from the same HUD tables as fmr_lookup and income_limits: whether a proposed rent is above or below the Fair Market Rent for a bedroom size (dollar and percent gap), and which HUD income bands a household qualifies under (extremely low 30%, very low 50% = the Section 8 voucher line, low 80% of area median). Pass rent + bedrooms, income + household_size, or all four; returns the verdicts with the underlying numbers and table year for citation. entityid is a 10-digit county FIPS or a metro CBSA code (same as fmr_lookup).",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "bedrooms": {
           "description": "Bedroom count 0-4 (0 = efficiency/studio); required when rent is given",
@@ -55,6 +56,7 @@
     },
     "description": "HUD Fair Market Rent (the rent a modest unit should cost) for an area, by bedroom count. entityid is a HUD entity id: a 10-digit county FIPS (e.g. 3600599999 for Bronx County = 36005 + 99999) or a metro CBSA code. Use zip_crosswalk then list_counties to turn a ZIP into a county entityid.",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "entityid": {
           "description": "10-digit county entity id (county FIPS + 99999) or metro CBSA code. Derive from a ZIP via zip_crosswalk then list_counties. In New England a HUD area is a town, not a county, so list_counties returns one row per town; in Connecticut use state_fmr_overview instead and take the town's code, because CT replaced counties with planning regions and the FMR table 404s on the legacy county ids list_counties still returns there",
@@ -81,6 +83,7 @@
     },
     "description": "The reverse crosswalk: every ZIP code inside a county, Census tract, metro (CBSA), CBSA division, congressional district, or county subdivision, with each ZIP's residential-address share. Useful for walking a district or scoping a county to mailable ZIPs. Pass the geography type and its GEOID (county = 5-digit FIPS, tract = 11-digit, cd = 4-digit, cbsa = 5-digit).",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "from": {
           "description": "Source geography: county | tract | cbsa | cbsa_div | cd | county_sub",
@@ -112,6 +115,7 @@
     },
     "description": "HUD income limits for an area: the extremely-low (30% AMI), very-low (50%, the Section 8 voucher line), and low (80%) income thresholds, by household size. Pass household_size (1-8) to get the single threshold that applies to a family that size. entityid is a 10-digit county FIPS or a metro CBSA code (same as fmr_lookup).",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "entityid": {
           "description": "10-digit county entity id (county FIPS + 99999) or metro CBSA code. Derive from a ZIP via zip_crosswalk then list_counties. In New England a HUD area is a town, not a county, so list_counties returns one row per town; in Connecticut use state_fmr_overview instead and take the town's code, because CT replaced counties with planning regions and the FMR table 404s on the legacy county ids list_counties still returns there",
@@ -142,6 +146,7 @@
     },
     "description": "List the counties in a state with their 10-digit FIPS entity ids, so you can look up FMR or income limits by county name. Pass a 2-letter state code. In the six New England states HUD areas are towns, so rows come back one per town with a town_name that is the only thing separating them. In Connecticut those ids are the legacy county ones and the FMR table 404s on them - take the town's code from state_fmr_overview there instead; in the other five states these ids answer. Rows also carry an `area` label combining the two.",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "state": {
           "description": "2-letter state code (e.g. 'NY')",
@@ -164,6 +169,7 @@
     },
     "description": "List HUD metropolitan areas (CBSAs) with their codes, for metro-level FMR and income-limit lookups.",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {},
       "type": "object"
     },
@@ -178,6 +184,7 @@
     },
     "description": "MTSP (Multifamily Tax Subsidy Projects) income limits: the bands used by LIHTC tax-credit buildings, at 20/30/40/50/60/70/80% of area median plus the HERA special bands. These are the limits that decide eligibility for tax-credit apartments, and they are NOT the same table as the Section 8 income limits (use income_limits for those). entityid is a 10-digit county FIPS or metro CBSA code, same as fmr_lookup.",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "entityid": {
           "description": "10-digit county entity id (county FIPS + 99999) or metro CBSA code. Derive from a ZIP via zip_crosswalk then list_counties. In New England a HUD area is a town, not a county, so list_counties returns one row per town; in Connecticut use state_fmr_overview instead and take the town's code, because CT replaced counties with planning regions and the FMR table 404s on the legacy county ids list_counties still returns there",
@@ -208,6 +215,7 @@
     },
     "description": "Every county's and metro area's Fair Market Rents for a whole state in ONE call (/fmr/statedata). Use this to compare areas, find where a budget reaches, or scan a region without one fmr_lookup per county. Returns metro areas and counties with all five bedroom-size FMRs and small-area status. Pass a 2-letter state code.",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "state": {
           "description": "2-letter state code (e.g. 'NY')",
@@ -234,6 +242,7 @@
     },
     "description": "Map a 5-digit ZIP to the county, tract, CBSA (metro), or congressional district it falls in, using the HUD-USPS crosswalk. Returns each matching geography with its residential-address share (res_ratio); the highest-share county is the one to resolve into an entityid via list_counties.",
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "to": {
           "description": "Target geography: county | tract | cbsa | cbsa_div | cd | county_sub (default county)",
