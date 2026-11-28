@@ -57,5 +57,10 @@
   "main": "dist/index.js",
   "bin": {
     "mcp-fairrent": "dist/index.js"
+  },
+  "overrides": {
+    "@modelcontextprotocol/sdk": {
+      "zod": "^4.6.7"
+    }
   }
 }
