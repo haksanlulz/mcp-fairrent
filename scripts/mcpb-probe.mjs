@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
+import { readLabelledResult } from "./probe-result.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
@@ -224,13 +225,10 @@ try {
     const called = reply(3);
     if (!called?.result) fail(`tools/call returned no result. stderr: ${err.slice(0, 500)}`);
     // Every result opens with the untrusted-content label (content[0]); the data is the
-    // first text block after it.
-    const content = called.result.content ?? [];
-    const label = content[0]?.text ?? "";
-    if (!label.startsWith("[UNTRUSTED THIRD-PARTY CONTENT]")) {
-      fail(`tools/call result does not open with the untrusted-content label: ${label.slice(0, 300)}`);
-    }
-    const body = content.slice(1).find((c) => c?.type === "text")?.text ?? "";
+    // first text block after it. The parser is tested offline in test/probe-result.test.ts.
+    const read = readLabelledResult(called.result);
+    if (!read.ok) fail(`tools/call ${read.reason}`);
+    const body = read.body;
     if (called.result.isError) fail(`tools/call failed with the injected token: ${body.slice(0, 300)}`);
     if (!body.includes("cbsa_code")) fail(`tools/call answered without metro rows: ${body.slice(0, 300)}`);
     ok("a live HUD call answered, so the user_config token reached the server");
