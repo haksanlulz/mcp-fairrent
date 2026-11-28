@@ -792,7 +792,7 @@ function withUntrustedLabel<A extends unknown[], R extends { content: unknown[] 
 
 export function createServer() {
   const server = new Server(
-    { name: "mcp-fairrent", version: "1.2.0" },
+    { name: "mcp-fairrent", version: "2.0.0" },
     { capabilities: { tools: {} } },
   );
 

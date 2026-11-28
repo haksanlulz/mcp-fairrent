@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 The sections below were prepared after the last npm release and have not been published.
 
+### Fixed since the 2.0.0 notes
+
+`serverInfo.version` now reports 2.0.0; it had stayed at 1.2.0. `test/version.test.ts` holds it equal to `package.json` and `manifest.json`.
+
 ### Changed since the 2.0.0 notes
 
 Every tool's `inputSchema` in `tools/list` now says `additionalProperties: false`, matching the unknown-argument check the server already ran.
