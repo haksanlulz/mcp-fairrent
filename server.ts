@@ -113,7 +113,7 @@ function knobWarn(name: string, raw: string, used: string | number, why: string)
   const seen = `${name}=${raw}`;
   if (knobWarned.has(seen)) return;
   knobWarned.add(seen);
-  console.error(`mcp-fairrent: ignoring ${name}=${JSON.stringify(raw)} (${why}); using ${used}`);
+  console.error(JSON.stringify({ event: "config_fallback", setting: name, reason: why, using: used }));
 }
 
 function envInt(name: string, fallback: number, opts: { min?: number; max?: number } = {}): number {
@@ -146,7 +146,7 @@ function envIntList(name: string, fallback: number[], opts: { min?: number; max?
   for (const part of parts) {
     const n = Number(part);
     if (!Number.isInteger(n) || n < min || n > max) {
-      knobWarn(name, raw, fallback.join(","), `"${part}" is not a whole number in ${min}..${max}`);
+      knobWarn(name, raw, fallback.join(","), `not a whole number in ${min}..${max}`);
       return fallback;
     }
     out.push(n);
