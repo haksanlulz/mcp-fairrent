@@ -1,0 +1,18 @@
+# .private-terms-allow.txt — exact tokens the workspace private-terms gate ignores in this repo, one per line,
+# reason after `#`. Word-bounded, case-insensitive. Add a line only for a real false positive.
+abishai james   # package.json "author" and the README License line, public in this repo since 832d4bc (2026-07-11); operator permission 2026-12-06
+abishai         # the same author name, first-name match
+# Money-figure spans below are made-up worked examples (rent, utilities, income) and HUD's published
+# or fixture figures; the earlier figures were replaced on 2026-12-06. Operator permission 2026-12-06.
+rent` and its gap include the supplied utilities. For example, $2,300   # synthetic example
+rent plus $120 utilities on $66,000   # synthetic example
+income costs 44% of monthly income, leaves $3,080   # synthetic example
+$1,530 rent   # synthetic example
+$2,350 for a 2-bedroom. Is that above Fair Market Rent   # synthetic example
+Rent $2,350 is $621 (20.9%) below the 2027 Fair Market Rent of $2,971   # synthetic example
+income $51,000   # synthetic example
+$2,300 rent + $120 utilities / $66,000 annual income   # synthetic example
+$2,971 / 2027 / −$621`; none of the README's current   # synthetic example
+rent_check.verdict).toMatch(/\$137   # synthetic example
+Rent of \$2,213   # synthetic example
+rent_check.verdict).toMatch(/\$313   # synthetic example

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createServer, REQUEST_GAP_MS, clearHudCache, hudConfig } from "../server";
+import { createServer, REQUEST_GAP_MS, clearHudCache, hudConfig, resetThrottle } from "../server";
 
 async function connect(): Promise<Client> {
   const server = createServer();
@@ -22,6 +22,7 @@ async function connect(): Promise<Client> {
 // under "environment knobs".
 beforeEach(() => {
   clearHudCache();
+  resetThrottle(); // the 60-per-minute window is per process, like the cache
   vi.stubEnv("HUD_RETRY_BACKOFF_MS", "0,0");
 });
 
@@ -507,7 +508,7 @@ describe("mcp-fairrent server", () => {
     const { tools: served } = await client.listTools();
     for (const name of ENTITYID_TOOLS) {
       const args: Record<string, unknown> = { entityid: "" };
-      if (name === "affordability_check") Object.assign(args, { rent: 2600, bedrooms: 2 });
+      if (name === "affordability_check") Object.assign(args, { rent: 2350, bedrooms: 2 });
       const res: any = await client.callTool({ name, arguments: args });
       expect(res.isError, name).toBe(true);
       const msg = String(res.content[1].text);
@@ -577,13 +578,13 @@ describe("mcp-fairrent server", () => {
       vi.stubGlobal("fetch", fetchMock);
       const client = await connect();
       const body = bodyOf(await client.callTool({ name: "affordability_check", arguments: {
-        entityid: "3600599999", rent: 2100, monthly_utilities: 150, bedrooms: 2, income: 60000, household_size: 3,
+        entityid: "3600599999", rent: 2300, monthly_utilities: 120, bedrooms: 2, income: 66000, household_size: 3,
       } }));
-      expect(body.rent_check).toMatchObject({ rent: 2100, monthly_utilities: 150, gross_rent: 2250, delta: 37, above_fmr: true });
+      expect(body.rent_check).toMatchObject({ rent: 2300, monthly_utilities: 120, gross_rent: 2420, delta: 207, above_fmr: true });
       expect(body.housing_budget).toMatchObject({
-        monthly_gross_income: 5000, monthly_housing_cost: 2250, housing_cost_pct: 45,
-        cost_burden: "cost_burdened", monthly_budget_30pct: 1500, max_rent_at_30pct: 1350,
-        monthly_income_after_housing: 2750, annual_income_needed_at_30pct: 90000,
+        monthly_gross_income: 5500, monthly_housing_cost: 2420, housing_cost_pct: 44,
+        cost_burden: "cost_burdened", monthly_budget_30pct: 1650, max_rent_at_30pct: 1530,
+        monthly_income_after_housing: 3080, annual_income_needed_at_30pct: 96800,
         utilities_assumed_zero: false,
       });
       expect(body.income_check.categories.very_low_50pct.qualifies).toBe(false);
@@ -591,14 +592,14 @@ describe("mcp-fairrent server", () => {
     });
 
     it.each([
-      [1200, "at_or_below_30pct"], [1200.01, "cost_burdened"],
-      [2000, "cost_burdened"], [2000.01, "severely_cost_burdened"],
+      [1275, "at_or_below_30pct"], [1275.01, "cost_burdened"],
+      [2125, "cost_burdened"], [2125.01, "severely_cost_burdened"],
     ])("classifies a monthly cost of %s before rounding percentages", async (rent, burden) => {
       vi.stubEnv("HUD_API_TOKEN", "test-token");
       vi.stubGlobal("fetch", BOTH());
       const client = await connect();
       const body = bodyOf(await client.callTool({ name: "affordability_check", arguments: {
-        entityid: "3600599999", rent, bedrooms: 2, income: 48000, household_size: 3,
+        entityid: "3600599999", rent, bedrooms: 2, income: 51000, household_size: 3,
       } }));
       expect(body.housing_budget.cost_burden).toBe(burden);
       expect(body.housing_budget.utilities_assumed_zero).toBe(true);
@@ -629,7 +630,7 @@ describe("mcp-fairrent server", () => {
       vi.stubEnv("HUD_API_TOKEN", "test-token");
       vi.stubGlobal("fetch", BOTH());
       const client = await connect();
-      const bad = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 48000, household_size: 3, monthly_utilities: 100 } });
+      const bad = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 51000, household_size: 3, monthly_utilities: 100 } });
       expect(bad.isError).toBe(true);
       const rentOnly = bodyOf(await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 1000, bedrooms: 2, monthly_utilities: 100 } }));
       expect(rentOnly.rent_check.gross_rent).toBe(1100);
@@ -684,7 +685,7 @@ describe("mcp-fairrent server", () => {
       const client = await connect();
       const res = await client.callTool({
         name: "affordability_check",
-        arguments: { entityid: "3600599999", rent: 2600, bedrooms: 2, income: 48000, household_size: 3 },
+        arguments: { entityid: "3600599999", rent: 2350, bedrooms: 2, income: 51000, household_size: 3 },
       });
       const urls = fetchMock.mock.calls.map((c: any[]) => String(c[0]));
       expect(urls.some((u) => u.includes("/fmr/data/3600599999"))).toBe(true);
@@ -694,11 +695,11 @@ describe("mcp-fairrent server", () => {
       // rent side: computed numbers the LLM can cite, plus the verdict prose
       expect(body.rent_check.fmr).toBe(2213);
       expect(body.rent_check.year).toBe("2026"); // which year's table answered
-      expect(body.rent_check.delta).toBe(387);
-      expect(body.rent_check.delta_pct).toBe(17.5);
+      expect(body.rent_check.delta).toBe(137);
+      expect(body.rent_check.delta_pct).toBe(6.2);
       expect(body.rent_check.above_fmr).toBe(true);
-      expect(body.rent_check.verdict).toMatch(/\$387/);
-      expect(body.rent_check.verdict).toMatch(/17\.5%/);
+      expect(body.rent_check.verdict).toMatch(/\$137/);
+      expect(body.rent_check.verdict).toMatch(/6\.2%/);
       expect(body.rent_check.verdict).toMatch(/above the 2026 Fair Market Rent of \$2,213/);
       // income side: one readout per band, boundary-inclusive
       expect(body.income_check.year).toBe("2026");
@@ -784,7 +785,7 @@ describe("mcp-fairrent server", () => {
       const client = await connect();
       const res = await client.callTool({
         name: "affordability_check",
-        arguments: { entityid: "3600599999", rent: 2600, bedrooms: 2 },
+        arguments: { entityid: "3600599999", rent: 2350, bedrooms: 2 },
       });
       const body = bodyOf(res);
       expect(body.rent_check.above_fmr).toBe(true);
@@ -800,7 +801,7 @@ describe("mcp-fairrent server", () => {
       const client = await connect();
       const res = await client.callTool({
         name: "affordability_check",
-        arguments: { entityid: "3600599999", income: 48000, household_size: 3 },
+        arguments: { entityid: "3600599999", income: 51000, household_size: 3 },
       });
       const body = bodyOf(res);
       expect(body.income_check.verdict).toMatch(/very low income/);
@@ -820,12 +821,12 @@ describe("mcp-fairrent server", () => {
       expect(res.content[1].text).toMatch(/nothing to check/);
     }
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 2600 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 2350 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/bedrooms/);
     }
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 48000 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 51000 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/household_size/);
     }
@@ -849,22 +850,22 @@ describe("mcp-fairrent server", () => {
       vi.stubGlobal("fetch", fetchMock);
       const client = await connect();
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: 2600, bedrooms: 5 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: 2350, bedrooms: 5 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/0-4/);
     }
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: 2600, bedrooms: 2.5 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", rent: 2350, bedrooms: 2.5 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/0-4/);
     }
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", income: 48000, household_size: 9 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", income: 51000, household_size: 9 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/1-8/);
     }
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", income: 48000, household_size: 0 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "x", income: 51000, household_size: 0 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/1-8/);
     }
@@ -902,7 +903,7 @@ describe("mcp-fairrent server", () => {
       );
       const client = await connect();
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "METRO123", rent: 2600, bedrooms: 2 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "METRO123", rent: 2350, bedrooms: 2 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/county entityid/);
     }
@@ -917,12 +918,12 @@ describe("mcp-fairrent server", () => {
       ]));
       const client = await connect();
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 2600, bedrooms: 4 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", rent: 2350, bedrooms: 4 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/four-bedroom/);
     }
       {
-      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 48000, household_size: 3 } });
+      const res: any = await client.callTool({ name: "affordability_check", arguments: { entityid: "3600599999", income: 51000, household_size: 3 } });
       expect(res.isError).toBe(true);
       expect(res.content[1].text).toMatch(/3-person/);
     }
@@ -935,7 +936,7 @@ describe("mcp-fairrent server", () => {
       const client = await connect();
       await client.callTool({
         name: "affordability_check",
-        arguments: { entityid: "3600599999", rent: 2600, bedrooms: 2, income: 48000, household_size: 3, year: "2025" },
+        arguments: { entityid: "3600599999", rent: 2350, bedrooms: 2, income: 51000, household_size: 3, year: "2025" },
       });
       const urls = fetchMock.mock.calls.map((c: any[]) => String(c[0]));
       expect(urls).toHaveLength(2);
@@ -1035,7 +1036,7 @@ describe("affordability_check across two table years", () => {
     const client = await connect();
     const body = bodyOf(await client.callTool({
       name: "affordability_check",
-      arguments: { entityid: "3600599999", rent: 2600, bedrooms: 2, income: 48000, household_size: 3 },
+      arguments: { entityid: "3600599999", rent: 2350, bedrooms: 2, income: 51000, household_size: 3 },
     }));
     expect(body.table_years.fmr).toBe("2027");
     expect(body.table_years.income).toBe("2026");
@@ -1053,10 +1054,10 @@ describe("affordability_check across two table years", () => {
     // carrying that name asserted the OLD example ($2,213 / 2026 / +$387),
     // which the README no longer prints anywhere.
     expect(body.rent_check.verdict).toBe(
-      "rent $2,600 is $371 (12.5%) below the 2027 Fair Market Rent of $2,971 for a two-bedroom in Bronx County, NY",
+      "rent $2,350 is $621 (20.9%) below the 2027 Fair Market Rent of $2,971 for a two-bedroom in Bronx County, NY",
     );
     expect(body.income_check.verdict).toBe(
-      "a 3-person household with annual income $48,000 in Bronx County, NY is very low income (at or below 50% of area median) under the 2026 HUD income limits — generally income-eligible for a Section 8 voucher",
+      "a 3-person household with annual income $51,000 in Bronx County, NY is very low income (at or below the very low-income limit, nominally 50% of area median) under the 2026 HUD income limits — generally income-eligible for a Section 8 voucher",
     );
     // The three bands printed under the blockquote.
     expect(body.income_check.categories.extremely_low_30pct.limit).toBe(45850);
@@ -1073,7 +1074,7 @@ describe("affordability_check across two table years", () => {
     const client = await connect();
     const body = bodyOf(await client.callTool({
       name: "affordability_check",
-      arguments: { entityid: "3600599999", rent: 2600, bedrooms: 2, income: 48000, household_size: 3 },
+      arguments: { entityid: "3600599999", rent: 2350, bedrooms: 2, income: 51000, household_size: 3 },
     }));
     expect(body.table_years).toEqual({ fmr: "2026", income: "2026", mismatch: false });
   });
@@ -1092,7 +1093,7 @@ describe("affordability_check across two table years", () => {
     const client = await connect();
     const res: any = await client.callTool({
       name: "affordability_check",
-      arguments: { entityid: "3600599999", rent: 2600, bedrooms: 2, income: 48000, household_size: 3, year: "2027" },
+      arguments: { entityid: "3600599999", rent: 2350, bedrooms: 2, income: 51000, household_size: 3, year: "2027" },
     });
     expect(res.isError).toBeFalsy();
     const body = bodyOf(res);
@@ -1117,7 +1118,7 @@ describe("affordability_check across two table years", () => {
     const client = await connect();
     const res: any = await client.callTool({
       name: "affordability_check",
-      arguments: { entityid: "3600599999", income: 48000, household_size: 3, year: "2027" },
+      arguments: { entityid: "3600599999", income: 51000, household_size: 3, year: "2027" },
     });
     expect(res.isError).toBe(true);
     const msg = String(res.content[1].text);
@@ -1145,7 +1146,7 @@ describe("affordability_check across two table years", () => {
     const client = await connect();
     const res: any = await client.callTool({
       name: "affordability_check",
-      arguments: { entityid: "3600599999", income: 48000, household_size: 3 },
+      arguments: { entityid: "3600599999", income: 51000, household_size: 3 },
     });
     expect(res.isError).toBe(true);
     const msg = String(res.content[1].text);
@@ -1164,7 +1165,7 @@ describe("affordability_check across two table years", () => {
     const client = await connect();
     const res: any = await client.callTool({
       name: "affordability_check",
-      arguments: { entityid: "36005", income: 48000, household_size: 3 },
+      arguments: { entityid: "36005", income: 51000, household_size: 3 },
     });
     expect(res.isError).toBe(true);
     expect(String(res.content[1].text)).toMatch(/Missing or invalid value/);

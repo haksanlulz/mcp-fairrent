@@ -201,6 +201,9 @@ try {
     params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "mcpb-probe", version: "1.0.0" } },
   });
   await wait(1500);
+  // The lifecycle the requested protocol version defines: initialized follows
+  // the initialize response, before any other request.
+  send({ jsonrpc: "2.0", method: "notifications/initialized" });
   send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   await wait(2000);
 

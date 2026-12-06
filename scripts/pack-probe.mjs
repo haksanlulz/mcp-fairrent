@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkProbeTranscript } from "./probe-result.mjs";
 
 // fileURLToPath, not import.meta.dirname: the latter is Node 20.11+ and is
 // `undefined` on 18, where resolve() then throws ERR_INVALID_ARG_TYPE before
@@ -163,6 +164,9 @@ try {
   send({ jsonrpc: "2.0", id: 1, method: "initialize",
     params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "pack-probe", version: "1.0.0" } } });
   await new Promise((r) => setTimeout(r, 1200));
+  // The lifecycle the requested protocol version defines: initialized follows
+  // the initialize response, before any other request.
+  send({ jsonrpc: "2.0", method: "notifications/initialized" });
   send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   await new Promise((r) => setTimeout(r, 2000));
   // Reaches a request path, which is where the knobs are read. It answers with
@@ -207,6 +211,18 @@ try {
   const malformed = list.filter((t) => !t.name || !t.description || !t.inputSchema);
   if (malformed.length) fail(`tools missing name/description/inputSchema: ${malformed.map((t) => t.name).join(", ")}`);
   ok(`tools/list -> ${list.length}: ${list.map((t) => t.name).join(", ")}`);
+
+  // A non-empty list from any server would have passed the lines above. Hold the
+  // transcript to this package: its name and version, exactly the tools the
+  // manifest declares, and the missing-token answer to the tool call.
+  const manifest = JSON.parse(readFileSync(join(repo, "manifest.json"), "utf8"));
+  const problems = checkProbeTranscript(msgs, {
+    name: manifest.name,
+    version: pkg.version,
+    tools: (manifest.tools ?? []).map((t) => t.name),
+  });
+  if (problems.length) fail(`the installed server is not the one this package declares:\n  ${problems.join("\n  ")}`);
+  ok(`${manifest.name}@${pkg.version}, the ${manifest.tools.length} declared tools, and a tools/call reply`);
 
   console.log("PASS — the published artifact starts and serves its tools.");
 } finally {

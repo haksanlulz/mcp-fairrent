@@ -20,7 +20,7 @@ For anyone answering "is this rent affordable here, and who qualifies for help?"
 
 ## Install
 
-For a household budget, pass `rent`, `bedrooms`, annual gross `income`, `household_size`, and optionally `monthly_utilities`. Utilities are additional housing bills the tenant pays, excluding amounts already included in rent, phone, cable, and internet. Omitting the amount assumes no additional bills and marks that assumption in the result. FMR is a gross-rent benchmark ([HUD FMR documentation](https://www.huduser.gov/portal/datasets/fmr.html)); `rent_check.gross_rent` and its gap include the supplied utilities. For example, $2,100 rent plus $150 utilities on $60,000 annual gross income costs 45% of monthly income, leaves $2,750 before other expenses and taxes, and gives a $1,350 rent budget at the 30% benchmark after utilities. These budget calculations are separate from HUD program eligibility.
+For a household budget, pass `rent`, `bedrooms`, annual gross `income`, `household_size`, and optionally `monthly_utilities`. Utilities are additional housing bills the tenant pays, excluding amounts already included in rent, phone, cable, and internet. Omitting the amount assumes no additional bills and marks that assumption in the result. FMR is a gross-rent benchmark ([HUD FMR documentation](https://www.huduser.gov/portal/datasets/fmr.html)); `rent_check.gross_rent` and its gap include the supplied utilities. For example, $2,300 rent plus $120 utilities on $66,000 annual gross income costs 44% of monthly income, leaves $3,080 before other expenses and taxes, and gives a $1,530 rent budget at the 30% benchmark after utilities. These budget calculations are separate from HUD program eligibility.
 
 The cost-burden categories use more than 30% and more than 50% of income, classified before rounding the displayed percentage ([Census housing affordability definitions](https://www2.census.gov/library/publications/2025/demo/acs-61.pdf)). With zero income, the ratio is `null` and the category says it cannot be calculated; a negative rent budget is never suggested.
 
@@ -92,9 +92,9 @@ An address is usually a ZIP, but `fmr_lookup` and `income_limits` key on a 10-di
 2. `list_counties` for that state → the county's 10-digit entity id (Bronx County → `3600599999`).
 3. `fmr_lookup` and `income_limits` with that entity id → the bedroom rents and the voucher line.
 
-Worked example: *a Bronx landlord wants $2,600 for a 2-bedroom. Is that above Fair Market Rent, and would a family of three earning $48k qualify for a voucher here?* That's `affordability_check` in one call (the entity id with `rent: 2600, bedrooms: 2, income: 48000, household_size: 3`) and the answer comes back computed. This is the sentence a housing counselor writes down, quoted from the two `verdict` strings, sentence-cased and joined (the fields themselves lead lower-case and carry no terminal period):
+Worked example: *a Bronx landlord wants $2,350 for a 2-bedroom. Is that above Fair Market Rent, and would a family of three earning $51k qualify for a voucher here?* That's `affordability_check` in one call (the entity id with `rent: 2350, bedrooms: 2, income: 51000, household_size: 3`) and the answer comes back computed. This is the sentence a housing counselor writes down, quoted from the two `verdict` strings, sentence-cased and joined (the fields themselves lead lower-case and carry no terminal period):
 
-> Rent $2,600 is $371 (12.5%) below the 2027 Fair Market Rent of $2,971 for a two-bedroom in Bronx County, NY. A 3-person household with annual income $48,000 in Bronx County, NY is very low income (at or below 50% of area median) under the 2026 HUD income limits — generally income-eligible for a Section 8 voucher.
+> Rent $2,350 is $621 (20.9%) below the 2027 Fair Market Rent of $2,971 for a two-bedroom in Bronx County, NY. A 3-person household with annual income $51,000 in Bronx County, NY is very low income (at or below the very low-income limit, nominally 50% of area median) under the 2026 HUD income limits — generally income-eligible for a Section 8 voucher.
 
 Under those sit the numbers each one came from: the 30% line at $45,850 (does not qualify), the 50% line at $76,350 (qualifies; the usual voucher cutoff), the 80% line at $122,150 (qualifies). The model cites and the server does the arithmetic.
 
@@ -114,6 +114,8 @@ Under those sit the numbers each one came from: the 30% line at $45,850 (does no
 {
   "zip": "10451",
   "to": "county",
+  "year": "2026",
+  "quarter": "2",
   "note": "res_ratio is the share of the ZIP's residential addresses in each geography; the highest-share county is usually the right entityid. bus_ratio, oth_ratio and tot_ratio are the same share for business, other and all addresses.",
   "matches": [
     { "geoid": "36005", "city": "BRONX", "state": "NY", "res_ratio": 1, "bus_ratio": 1, "oth_ratio": 1, "tot_ratio": 1 }
@@ -122,7 +124,7 @@ Under those sit the numbers each one came from: the 30% line at $45,850 (does no
 }
 ```
 
-All four of HUD's ratios come through (residential, business, other, and the total) so `tot_ratio` can be reconciled against the parts it's made of. They're rounded to four decimal places. A ZIP with no crosswalk rows (retired, or PO-box-only) answers with an empty `matches` and a note saying so. That's an answer, not an error.
+All four of HUD's ratios come through (residential, business, other, and the total) so `tot_ratio` can be reconciled against the parts it's made of. They're rounded to four decimal places. `year` and `quarter` name the quarterly crosswalk HUD answered from; `geo_to_zips` carries them too. A ZIP with no crosswalk rows (retired, or PO-box-only) answers with an empty `matches` and a note saying so. That's an answer, not an error.
 
 `36005` is Bronx County; `list_counties` with `state: "NY"` gives its entity id `3600599999`, which `fmr_lookup` and `income_limits` take.
 

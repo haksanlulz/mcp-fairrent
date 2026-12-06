@@ -55,16 +55,35 @@ const REVERSE_CROSSWALK_TYPES: Record<string, number> = {
 
 // HUD USER allows ~60 requests/min; space request STARTS by a fixed gap so the
 // rate is bounded by REQUEST_GAP_MS no matter how long each response takes.
+// The gap alone allows 400 starts a minute, so a rolling window also holds the
+// starts in any 60 seconds to RATE_LIMIT_PER_MINUTE: a burst stays fast, and a
+// sustained run waits for the oldest start to leave the window.
 export const REQUEST_GAP_MS = 150;
+export const RATE_LIMIT_PER_MINUTE = 60;
+const RATE_WINDOW_MS = 60_000;
 let lastStart = 0;
+let recentStarts: number[] = [];
 let queue: Promise<unknown> = Promise.resolve();
+
+/** Exported for tests: the throttle's clock state is per process, like the cache. */
+export function resetThrottle(): void {
+  lastStart = 0;
+  recentStarts = [];
+}
+
 function throttled<T>(fn: () => Promise<T>): Promise<T> {
   const run = queue.then(async () => {
     const sinceLast = Date.now() - lastStart;
     if (sinceLast < REQUEST_GAP_MS) {
       await new Promise((r) => setTimeout(r, REQUEST_GAP_MS - sinceLast));
     }
+    recentStarts = recentStarts.filter((t) => Date.now() - t < RATE_WINDOW_MS);
+    if (recentStarts.length >= RATE_LIMIT_PER_MINUTE) {
+      await new Promise((r) => setTimeout(r, recentStarts[0] + RATE_WINDOW_MS - Date.now()));
+      recentStarts = recentStarts.filter((t) => Date.now() - t < RATE_WINDOW_MS);
+    }
     lastStart = Date.now(); // stamp the START before the fetch, so spacing is start-to-start
+    recentStarts.push(lastStart);
     return fn();
   });
   queue = run.then(
@@ -141,10 +160,12 @@ function envIntList(name: string, fallback: number[], opts: { min?: number; max?
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
   const { min = 0, max = Number.MAX_SAFE_INTEGER } = opts;
-  const parts = raw.split(",").map((p) => p.trim()).filter((p) => p !== "");
+  // An empty entry ("100,,400", a trailing comma) is a bad element too: dropping
+  // it would accept half a ladder without a word.
+  const parts = raw.split(",").map((p) => p.trim());
   const out: number[] = [];
   for (const part of parts) {
-    const n = Number(part);
+    const n = part === "" ? NaN : Number(part);
     if (!Number.isInteger(n) || n < min || n > max) {
       knobWarn(name, raw, fallback.join(","), `not a whole number in ${min}..${max}`);
       return fallback;
@@ -185,14 +206,27 @@ function isRetryable(e: unknown): boolean {
   return true; // transport error or abort
 }
 
-async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+// The deadline covers time spent waiting in the throttle queue too: behind a
+// slow upstream, a queued request can otherwise start after its caller has
+// given up. A request whose deadline has passed by the time it reaches the
+// front is not started, and one that starts gets only the time left.
+class DeadlineError extends PermanentError {}
+
+async function withRetry<T>(fn: (timeoutMs: number) => Promise<T>): Promise<T> {
   const started = Date.now();
+  const deadline = started + RETRY_DEADLINE_MS;
   const attempts = httpAttempts(); // >= 1, so the loop body always runs once
   const backoffs = retryBackoffMs(); // never empty: a bad list falls back whole
   let last: unknown;
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
-      return await throttled(fn);
+      return await throttled(() => {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          throw new DeadlineError(`HUD request not started: it waited past its ${RETRY_DEADLINE_MS / 1000}s deadline behind earlier requests. Try again.`);
+        }
+        return fn(Math.min(HTTP_TIMEOUT_MS, remaining));
+      });
     } catch (e) {
       last = e;
       if (attempt === attempts - 1 || !isRetryable(e)) break;
@@ -263,15 +297,26 @@ export function clearHudCache(): void {
 /** Reject changed/error envelopes before either normalization or caching. */
 function validateHudData(path: string, value: any): void {
   const object = (v: any) => v !== null && typeof v === "object" && !Array.isArray(v);
-  const rows = (v: any) => Array.isArray(v) && v.every(object);
+  // Rows must carry the field that identifies them: an error row such as
+  // [{error: "..."}] is an object too, and would otherwise shape into an empty row.
+  const has = (v: any, keys: string[]) => keys.some((k) => v[k] !== undefined && v[k] !== null && v[k] !== "");
+  const rows = (v: any, keys: string[]) => Array.isArray(v) && v.every((r) => object(r) && has(r, keys));
+  const RENT_KEYS = ["Efficiency", "One-Bedroom", "Two-Bedroom", "Three-Bedroom", "Four-Bedroom"];
   let valid = false;
-  if (path.startsWith("/fmr/listCounties/") || path === "/fmr/listMetroAreas") {
-    valid = rows(value);
+  if (path.startsWith("/fmr/listCounties/")) {
+    valid = rows(value, ["fips_code"]);
+  } else if (path === "/fmr/listMetroAreas") {
+    valid = rows(value, ["cbsa_code"]);
   } else if (object(value)) {
-    if (path === "/usps") valid = rows(value.results);
-    else if (path.startsWith("/fmr/statedata/")) valid = rows(value.metroareas) && rows(value.counties);
-    else if (path.startsWith("/fmr/data/")) valid = object(value.basicdata) || rows(value.basicdata);
-    else if (path.startsWith("/il/data/")) valid = ["extremely_low", "very_low", "low"].some((k) => object(value[k]));
+    // An empty crosswalk result list stays valid: it is HUD's answer for a ZIP with no rows.
+    if (path === "/usps") valid = rows(value.results, ["geoid", "zip"]);
+    else if (path.startsWith("/fmr/statedata/")) valid = rows(value.metroareas, ["code", "fips_code"]) && rows(value.counties, ["code", "fips_code"]);
+    else if (path.startsWith("/fmr/data/")) {
+      const bd = value.basicdata;
+      valid = object(bd) ? has(bd, RENT_KEYS) : Array.isArray(bd) && bd.length > 0 && rows(bd, RENT_KEYS);
+    }
+    // HUD serves all three blocks together; a table missing one cannot place a household.
+    else if (path.startsWith("/il/data/")) valid = ["extremely_low", "very_low", "low"].every((k) => object(value[k]));
     else if (path.startsWith("/mtspil/data/")) valid = [20, 30, 40, 50, 60, 70, 80].some((p) => object(value[`${p}percent`]));
   }
   if (!valid) {
@@ -290,19 +335,23 @@ async function hudGet(path: string, params: Record<string, string> = {}): Promis
 }
 
 async function hudGetOnce(path: string, params: Record<string, string> = {}): Promise<any> {
-  return withRetry(async () => {
+  return withRetry(async (timeoutMs) => {
     const qs = new URLSearchParams(params);
     const url = `${HUD_API}${path}${qs.toString() ? `?${qs}` : ""}`;
     const res = await fetch(url, {
       headers: { Accept: "application/json", "User-Agent": userAgent(), Authorization: `Bearer ${token()}` },
-      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const body = await res.text();
     let json: any;
     try {
       json = JSON.parse(body);
     } catch {
-      throw new PermanentError(`HUD ${path} returned non-JSON (status ${res.status}): ${body.slice(0, 200)}`);
+      const message = `HUD ${path} returned non-JSON (status ${res.status}): ${body.slice(0, 200)}`;
+      // A 429 or 5xx is a "come back" whatever its body: gateways answer those
+      // with HTML. Only a non-JSON body on any other status is permanent.
+      if (res.status === 429 || res.status >= 500) throw new HttpError(message, res.status);
+      throw new PermanentError(message);
     }
     if (!res.ok || json?.error) {
       // json.error can be an object; stringify it rather than shipping "[object Object]".
@@ -343,9 +392,20 @@ function isFlagSet(v: unknown): boolean {
 
 // HUD signals "no rows for that value" as HTTP 404 wrapping [{error: "No data
 // found using the value ..."}] (verified live 2026-08-23 with the retired ZIP
-// 10048). For the crosswalk tools that is an ANSWER, not an error.
+// 10048). For the crosswalk tools that is an ANSWER, not an error -- but only on
+// a 404: the same words under a 5xx are a failure, not an empty result.
 function isNoDataError(err: unknown): boolean {
-  return err instanceof Error && /No data found using the value/i.test(err.message);
+  return err instanceof HttpError && err.status === 404 && /No data found using the value/i.test(err.message);
+}
+
+// The crosswalk is quarterly, and HUD names the vintage beside the rows (live
+// /usps?type=2&query=10451: year "2026", quarter "2"). Carried through so an
+// answer can be cited by quarter; a no-data answer has no vintage to carry.
+function vintageOf(data: any): { year?: unknown; quarter?: unknown } {
+  return {
+    ...(data?.year !== undefined ? { year: data.year } : {}),
+    ...(data?.quarter !== undefined ? { quarter: data.quarter } : {}),
+  };
 }
 
 // In the six New England states an FMR area is a TOWN, not a county: HUD
@@ -354,8 +414,14 @@ function isNoDataError(err: unknown): boolean {
 // names, 29 of them "Hartford County", each a different entity id). Where HUD
 // gives a town it is the part that identifies the area, so it leads the label;
 // everywhere else town_name is "" or null and the label is what it always was.
+//
+// For a metro query county_name is "" and HUD sends two names: metro_name is the
+// parent CBSA, area_name the HUD Metro FMR Area the figures belong to (live,
+// /fmr/data/METRO47900M47900: "...DC-VA-MD-WV" vs "...DC-VA-MD HUD Metro FMR
+// Area"). The label names the area the figures belong to; metro_name stays a
+// field of its own.
 function areaLabel(d: any): string | undefined {
-  const base = d?.county_name || d?.metro_name;
+  const base = d?.county_name || d?.area_name || d?.metro_name;
   const town = d?.town_name;
   if (town && base && town !== base) return `${town}, ${base}`;
   return base || town || undefined;
@@ -526,10 +592,15 @@ function shapeAffordability(input: {
 
   let income_check: any;
   if (income !== undefined && size !== undefined && shapedIl) {
+    // HUD's limits are named for 30/50/80% of the median but adjusted from it
+    // (the extremely low line follows the poverty guideline where that is higher,
+    // and high- or low-cost areas are capped or floored), so a household under a
+    // limit is not necessarily under that literal share of the median. The
+    // wording compares against the published limit and calls the share nominal.
     const bands = [
-      { key: "extremely_low_30pct", name: "extremely low income", pct: "30% of area median" },
-      { key: "very_low_50pct", name: "very low income", pct: "50% of area median" },
-      { key: "low_80pct", name: "low income", pct: "80% of area median" },
+      { key: "extremely_low_30pct", name: "extremely low income", line: "extremely low-income limit", pct: "nominally 30% of area median" },
+      { key: "very_low_50pct", name: "very low income", line: "very low-income limit", pct: "nominally 50% of area median" },
+      { key: "low_80pct", name: "low income", line: "low-income limit", pct: "nominally 80% of area median" },
     ] as const;
     const categories: Record<string, { limit: number; qualifies: boolean; readout: string }> = {};
     let lowestQualified: (typeof bands)[number] | undefined;
@@ -555,12 +626,12 @@ function shapeAffordability(input: {
     const year = shapedIl.year;
     const ami = numeric(shapedIl.median_income);
     const verdict = lowestQualified
-      ? `a ${size}-person household with annual income ${money(income)} in ${area} is ${lowestQualified.name} (at or below ${lowestQualified.pct}) under the ${year} HUD income limits${
+      ? `a ${size}-person household with annual income ${money(income)} in ${area} is ${lowestQualified.name} (at or below the ${lowestQualified.line}, ${lowestQualified.pct}) under the ${year} HUD income limits${
           lowestQualified.key === "low_80pct"
-            ? " — above the usual Section 8 voucher line (50% of area median) but within the 80% line many HUD programs use"
+            ? " — above the usual Section 8 voucher line (the very low-income limit) but within the low-income limit many HUD programs use"
             : " — generally income-eligible for a Section 8 voucher"
         }`
-      : `a ${size}-person household with annual income ${money(income)} in ${area} is above every ${year} HUD income-limit line (over 80% of area median) — not income-eligible under these categories`;
+      : `a ${size}-person household with annual income ${money(income)} in ${area} is above every ${year} HUD income-limit line (over the low-income limit, nominally 80% of area median) — not income-eligible under these categories`;
     income_check = {
       income,
       household_size: size,
@@ -616,18 +687,27 @@ function shapeAffordability(input: {
     const monthlyIncome = income / 12;
     const budget = income / 40;
     const annualCost = grossRent * 12;
+    // Classify in whole cents: in doubles 40004 * 0.3 is 12001.199999999999, so
+    // a cost of exactly 30% (1000.10 a month) read as over the line. Integer
+    // cents compare exactly at both thresholds.
+    const costCents = Math.round(grossRent * 100) * 12;
+    const incomeCents = Math.round(income * 100);
+    const housingCostPct = income > 0 ? round(annualCost / income * 100, 2) : null;
+    if (housingCostPct !== null && !Number.isFinite(housingCostPct)) {
+      throw new Error("income is too small next to the housing cost to express the cost as a finite share of income.");
+    }
     housing_budget = {
       annual_gross_income: income,
       monthly_gross_income: round(monthlyIncome, 2),
       monthly_housing_cost: round(grossRent, 2),
       monthly_utilities: utilityCost,
       utilities_assumed_zero: utilities === undefined,
-      housing_cost_pct: income > 0 ? round(annualCost / income * 100, 2) : null,
+      housing_cost_pct: housingCostPct,
       // Classify before rounding the displayed percentage: a cent above a
       // threshold still exceeds it, even when the display rounds to 30.00%.
       cost_burden: income === 0 ? "not_calculable_zero_income"
-        : annualCost > income * 0.5 ? "severely_cost_burdened"
-        : annualCost > income * 0.3 ? "cost_burdened" : "at_or_below_30pct",
+        : costCents * 2 > incomeCents ? "severely_cost_burdened"
+        : costCents * 10 > incomeCents * 3 ? "cost_burdened" : "at_or_below_30pct",
       monthly_budget_30pct: round(budget, 2),
       max_rent_at_30pct: round(Math.max(0, budget - utilityCost), 2),
       utilities_exceed_budget: utilityCost > budget,
@@ -690,6 +770,18 @@ const ENTITYID_DESC =
 // FMR table refuses (0900952070 -> 404, 0917052070 -> 200, live 2026-09-14).
 // One string cannot disagree with itself.
 const ENTITYID_REQUIRED = `entityid is required — ${ENTITYID_DESC}.`;
+
+/**
+ * An omitted (or null) year means the latest table. Any other value has to be a
+ * year: a supplied false, empty string or object used to be dropped by a
+ * truthiness check and answered from the latest table as if no year were asked.
+ */
+function yearParam(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  const s = typeof v === "string" ? v.trim() : typeof v === "number" && Number.isInteger(v) ? String(v) : "";
+  if (s === "") throw new Error("year must be a table year such as '2026'; omit it for the latest table. Nothing was queried.");
+  return s;
+}
 
 
 // ---------------------------------------------------------------------------
@@ -939,7 +1031,8 @@ export function createServer() {
         const id = String(args.entityid ?? "").trim();
         if (!id) throw new Error(ENTITYID_REQUIRED);
         const params: Record<string, string> = {};
-        if (args.year) params.year = String(args.year);
+        const year = yearParam(args.year);
+        if (year !== undefined) params.year = year;
         const data = await hudGet(`/fmr/data/${encodeURIComponent(id)}`, params);
         return asJson(withScope(shapeFmr(data)));
       }
@@ -951,7 +1044,8 @@ export function createServer() {
           throw new Error("household_size must be an integer 1-8");
         }
         const params: Record<string, string> = {};
-        if (args.year) params.year = String(args.year);
+        const year = yearParam(args.year);
+        if (year !== undefined) params.year = year;
         const data = await hudGet(`/il/data/${encodeURIComponent(id)}`, params);
         return asJson(withScope(shapeIncomeLimits(data, size)));
       }
@@ -968,6 +1062,11 @@ export function createServer() {
           if (!hasRent) throw new Error("monthly_utilities requires rent.");
           if (!Number.isFinite(utilities) || utilities < 0) throw new Error("monthly_utilities must be a non-negative monthly dollar amount.");
         }
+        // The pairs hold in both directions, as monthly_utilities does: a half
+        // supplied without its partner would otherwise be dropped unread.
+        const supplied = (v: unknown) => v !== undefined && v !== null;
+        if (supplied(args.bedrooms) && !hasRent) throw new Error("bedrooms requires rent. Nothing was queried.");
+        if (supplied(args.household_size) && !hasIncome) throw new Error("household_size requires income. Nothing was queried.");
         if (!hasRent && !hasIncome) {
           throw new Error(
             "nothing to check: pass rent (with bedrooms) for a rent-vs-FMR verdict, income (with household_size) for an income-qualification verdict, or both. For the raw tables use fmr_lookup / income_limits.",
@@ -992,18 +1091,20 @@ export function createServer() {
         if (hasIncome) {
           income = numeric(args.income);
           if (!Number.isFinite(income) || income < 0) throw new Error("income must be a non-negative annual dollar amount");
+          if (!Number.isFinite(income * 100)) throw new Error("income is too large to calculate a finite budget.");
           if (args.household_size === undefined || args.household_size === null) {
             throw new Error("household_size is required when income is given, so the verdict compares the right income-limit column (1-8)");
           }
           size = numeric(args.household_size);
           if (!Number.isInteger(size) || size < 1 || size > 8) {
             throw new Error(
-              "household_size must be an integer 1-8 — HUD income-limit tables stop at 8 people (for a larger household, HUD's convention is the 8-person limit plus 8% of the 4-person limit per additional person, computed from income_limits)",
+              "household_size must be an integer 1-8 — HUD income-limit tables stop at 8 people. For a larger household, HUD extends the very low and low lines by 8% of the 4-person limit per person above eight, but the extremely low line also follows the poverty guideline, so take that figure from HUD's Income Limits Documentation System",
             );
           }
         }
         const params: Record<string, string> = {};
-        if (args.year) params.year = String(args.year);
+        const year = yearParam(args.year);
+        if (year !== undefined) params.year = year;
         // The year that satisfies /fmr/data can be refused outright by /il/data,
         // which publishes later: live 2026-09-14, /fmr/data defaulted to 2027
         // while /il/data answered `{"error":"Invalid year"}` with HTTP 400 for
@@ -1056,7 +1157,8 @@ export function createServer() {
         }
         const type = CROSSWALK_TYPES[to];
         const params: Record<string, string> = { type: String(type), query: zip };
-        if (args.year) params.year = String(args.year);
+        const year = yearParam(args.year);
+        if (year !== undefined) params.year = year;
         let data: any;
         try {
           data = await hudGet(`/usps`, params);
@@ -1077,6 +1179,7 @@ export function createServer() {
           withScope({
             zip,
             to,
+            ...vintageOf(data),
             note:
               results.length === 0
                 ? "No crosswalk rows for that ZIP. It may be a PO-box-only or single-building ZIP with no residential addresses, or not a current USPS ZIP; verify the ZIP before concluding anything."
@@ -1093,7 +1196,8 @@ export function createServer() {
           throw new Error("household_size must be an integer 1-8");
         }
         const params: Record<string, string> = {};
-        if (args.year) params.year = String(args.year);
+        const year = yearParam(args.year);
+        if (year !== undefined) params.year = year;
         const data = await hudGet(`/mtspil/data/${encodeURIComponent(id)}`, params);
         return asJson(withScope(shapeMtsp(data, size)));
       }
@@ -1101,7 +1205,8 @@ export function createServer() {
         const state = String(args.state ?? "").trim().toUpperCase();
         if (!/^[A-Z]{2}$/.test(state)) throw new Error("state must be a 2-letter code (e.g. 'NY')");
         const params: Record<string, string> = {};
-        if (args.year) params.year = String(args.year);
+        const year = yearParam(args.year);
+        if (year !== undefined) params.year = year;
         const data = await hudGet(`/fmr/statedata/${state}`, params);
         // statedata returns two row shapes. A COUNTY row carries county_name +
         // fips_code; a METRO row carries metro_name + code and none of
@@ -1144,7 +1249,8 @@ export function createServer() {
         const geoid = String(args.geoid ?? "").trim();
         if (!/^\d{2,11}$/.test(geoid)) throw new Error("geoid must be the geography's numeric GEOID (2-11 digits)");
         const params: Record<string, string> = { type: String(REVERSE_CROSSWALK_TYPES[from]), query: geoid };
-        if (args.year) params.year = String(args.year);
+        const year = yearParam(args.year);
+        if (year !== undefined) params.year = year;
         let data: any;
         try {
           data = await hudGet(`/usps`, params);
@@ -1165,6 +1271,7 @@ export function createServer() {
           withScope({
             from,
             geoid,
+            ...vintageOf(data),
             zip_count: results.length,
             note:
               results.length === 0
