@@ -77,9 +77,12 @@ const cases = [
 
 // Minimal valid shapes, carrying external text in fields a real HUD reply can contain.
 function payload(name: string) {
-  const row = { county_name: input, area_name: input, city: input, town_name: input };
+  // Each row also carries the identifier the response check requires of its endpoint.
+  const row = { county_name: input, area_name: input, city: input, town_name: input,
+    fips_code: "3600599999", cbsa_code: "35620", geoid: "36005", code: "3600599999" };
   if (name === "list_counties" || name === "list_metro_areas") return { data: [row] };
   return { data: { ...row, basicdata: { "Two-Bedroom": "1200" },
+    extremely_low: { il30_p1: "20000" }, very_low: { il50_p1: "30000" },
     low: { il80_p1: "50000" }, "20percent": { il20_p1: "10000" },
     results: [row], metroareas: [row], counties: [row] } };
 }
