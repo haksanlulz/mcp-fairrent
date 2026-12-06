@@ -20,12 +20,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Node 18 is EOL and vitest 4 pulls rolldown/vite 8, which require
-        # ^20.19.0 || >=22.12.0 — `npm ci` cannot even install there. The dev
-        # toolchain's floor is not the PUBLISHED package's floor, though: the
-        # tarball ships dist/ plus the MCP SDK and nothing else, so the consumer
-        # channel is proven separately in the package job below.
-        node: ["20", "22"]
+        # The test toolchain's floor: vitest 5 declares node
+        # ^22.12.0 || ^24.0.0 || >=26.0.0, so the suite runs on 22 and 24 only.
+        # The dev toolchain's floor is not the PUBLISHED package's floor, though:
+        # the tarball ships dist/ plus the MCP SDK and nothing else, so the
+        # consumer channel is proven separately in the package job below.
+        node: ["22", "24"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
