@@ -72,15 +72,17 @@ jobs:
           retention-days: 1
 
   # Stage 2: what a stranger actually does — install the published tarball and
-  # speak MCP to it. Node 18 is here and nowhere else, because this is the only
-  # stage that does not need the dev toolchain.
+  # speak MCP to it, from the advertised floor (engines >=20: the MCP SDK's
+  # @hono/node-server dependency declares node >=20) upward. This is the only
+  # stage that does not need the dev toolchain, so Node 20 is here and not in
+  # the test job.
   consume:
     needs: package
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node: ["18", "20", "22"]
+        node: ["20", "22", "24"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
